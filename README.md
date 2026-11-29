@@ -103,6 +103,16 @@ All code in this repository is GPL-3.0 (`LICENSE`), except:
   non-commercial, Gwenesis is AGPL-3.0, Gambatte and FCEUmm are GPL-2.0. The hub
   loads a core at run time through the libretro API and does not link it in.
 
+### Additional permission under GNU GPL version 3 section 7
+
+If you modify this Program, or any covered work, by linking or combining it
+with a libretro core (a library that implements the libretro API, loaded at
+run time) or a modified version of such a core, containing parts covered by
+the terms of a licence other than the GNU GPL, the licensors of this Program
+grant you additional permission to convey the resulting work. Corresponding
+Source for a non-source form of such a combination shall not include the
+source code for the parts of the libretro core.
+
 ### Platform metadata
 
 Each player or core lists its platforms in `platforms=` and the extensions for

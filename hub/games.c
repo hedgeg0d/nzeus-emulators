@@ -114,9 +114,15 @@ static void cfg_set_emu(const char *system, const char *name)
 	snprintf(cfg_emu[i][1], 48, "%s", name);
 }
 
-/* The Deck's theme (its settings.ini, next to the games folder) for the
- * menus here and in the players: the colours of NZEUS Deck's theme.c. */
-static void use_deck_theme(void)
+/* The buttons: A (KEY_LEFTCTRL) accepts and B (KEY_LEFTALT) goes back, or the
+ * other way round when the Deck's Settings > Controls > Confirm button says B. */
+static int key_accept = KEY_LEFTCTRL, key_back = KEY_LEFTALT;
+static char name_accept = 'A', name_back = 'B';
+
+/* The Deck's settings (its settings.ini, next to the games folder): the theme
+ * for the menus here and in the players (the colours of NZEUS Deck's
+ * theme.c), and the confirm button. */
+static void use_deck_settings(void)
 {
 	static const struct { const char *id, *ui; } themes[] = {
 		{ "original",   "0e1016 1e222a 283040 2c3442 3cc878 0e1016 ebf0f5 969fa8 12" },
@@ -131,10 +137,14 @@ static void use_deck_theme(void)
 	unsigned i;
 
 	snprintf(path, sizeof path, "%s/../settings.ini", games_home);
-	if (getenv("NZ_UI") || !(f = fopen(path, "r"))) return;
+	if (!(f = fopen(path, "r"))) return;
 	while (fgets(line, sizeof line, f)) {
 		line[strcspn(line, "\r\n")] = 0;
-		if (strncmp(line, "theme=", 6)) continue;
+		if (!strcmp(line, "accept_button=b")) {
+			key_accept = KEY_LEFTALT; key_back = KEY_LEFTCTRL;
+			name_accept = 'B'; name_back = 'A';
+		}
+		if (strncmp(line, "theme=", 6) || getenv("NZ_UI")) continue;
 		for (i = 0; i < sizeof themes / sizeof *themes; i++)
 			if (!strcmp(line + 6, themes[i].id)) setenv("NZ_UI", themes[i].ui, 1);
 	}
@@ -440,9 +450,6 @@ static int next_key(void)
 	}
 }
 
-/* A (KEY_LEFTCTRL) and B (KEY_LEFTALT), as the players name them */
-#define PAD_A KEY_LEFTCTRL
-#define PAD_B KEY_LEFTALT
 
 static void volume_key(int c, char *msg, size_t n)
 {
@@ -546,12 +553,13 @@ static void bars(const char *title, const char *right, const char *hint)
 static void draw_list(int sel, int top, const char *title, const char *msg)
 {
 	const GameTheme *t = gameui_theme();
-	char count[32], name[200];
+	char count[32], name[200], hint[64];
 	int i, y = BAR_H + 4;
 
 	fill(t->bg);
 	snprintf(count, sizeof count, ngames ? "%d / %d" : "", sel + 1, ngames);
-	bars(title, count, msg[0] ? msg : "A  Play      START  Settings      B  Back");
+	snprintf(hint, sizeof hint, "%c  Play      START  Settings      %c  Back", name_accept, name_back);
+	bars(title, count, msg[0] ? msg : hint);
 	for (i = top; i < ngames && i < top + ROWS; i++, y += ROW_H) {
 		const char *sys = system_name(games[i].system);
 		int sw = gameui_text_width(sys, &gamefont_16);
@@ -597,7 +605,7 @@ static void draw_list(int sel, int top, const char *title, const char *msg)
 static void run_settings(void)
 {
 	enum { MAX_ROWS = 2 + 8 + 1 };
-	char sys[8][16], vals[MAX_ROWS][48], labels[MAX_ROWS][64];
+	char sys[8][16], vals[MAX_ROWS][48], labels[MAX_ROWS][64], hint[64];
 	GameMenuItem it[MAX_ROWS];
 	int nsys = 0, sel = 0, i, j, open = 1;
 
@@ -626,15 +634,16 @@ static void run_settings(void)
 		}
 		it[n++] = (GameMenuItem){ "Back", NULL };
 		fill(gameui_theme()->bg);
-		gameui_menu(buf, "Emulators", it, n, sel, "LEFT / RIGHT change      B back");
+		snprintf(hint, sizeof hint, "LEFT / RIGHT change      %c back", name_back);
+		gameui_menu(buf, "Emulators", it, n, sel, hint);
 		show();
 		c = next_key();
 		if (c == KEY_UP) sel = (sel + n - 1) % n;
 		else if (c == KEY_DOWN) sel = (sel + 1) % n;
 		else if (c == KEY_LEFT) step = -1;
 		else if (c == KEY_RIGHT) step = 1;
-		else if (c == PAD_A || c == KEY_ENTER) { if (sel == n - 1) open = 0; else step = 1; }
-		else if (c == PAD_B || c == KEY_ESC) open = 0;
+		else if (c == key_accept || c == KEY_ENTER) { if (sel == n - 1) open = 0; else step = 1; }
+		else if (c == key_back || c == KEY_ESC) open = 0;
 		if (!step) continue;
 		if (sel == 0) cfg_ge = !cfg_ge;
 		else if (sel == 1) cfg_fps_emu = !cfg_fps_emu;
@@ -669,15 +678,15 @@ static void run_list(const char *title)
 		case KEY_DOWN: if (ngames) sel = (sel + 1) % ngames; break;
 		case KEY_LEFT: case KEY_TAB: sel = sel > ROWS ? sel - ROWS : 0; break;	/* (LEFT or L1: a page up) */
 		case KEY_RIGHT: case KEY_BACKSPACE: sel = sel + ROWS < ngames ? sel + ROWS : (ngames ? ngames - 1 : 0); break;
-		case PAD_A:
-			if (ngames && run_game(sel, msg, sizeof msg)) return;	/* (the screen was lost) */
-			break;
 		case KEY_ENTER:
 			run_settings();
 			find_games();		/* (another emulator may now play them) */
 			break;
 		case KEY_VOLUMEUP: case KEY_VOLUMEDOWN: volume_key(c, msg, sizeof msg); break;
-		case PAD_B: case KEY_ESC: return;
+		case KEY_ESC: return;
+		default:
+			if (c == key_back) return;
+			if (c == key_accept && ngames && run_game(sel, msg, sizeof msg)) return;	/* (the screen was lost) */
 		}
 	}
 }
@@ -700,7 +709,7 @@ int main(int argc, char **argv)
 	manifest_value(manifest, "title", title, sizeof title);
 	if (!title[0]) snprintf(title, sizeof title, "Retro Games");
 
-	use_deck_theme();
+	use_deck_settings();
 	gameui_init();
 	cfg_load();
 	find_emus(games_home, "player");

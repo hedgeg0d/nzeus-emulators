@@ -14,9 +14,14 @@ The emulators are App Store packages of their own (this app's parts):
 nzeus-pcsx (PlayStation) and the retro-* cores. Install the ones you need.
 
 Games go to the SD card, nzeus/games/roms/SYSTEM (psx, megadrive, nes, snes,
-gb; Game Boy Color games go to gb too), one folder level down is fine.
+gb, gbc, mastersystem, gamegear, sg1000). Existing Game Boy Color files
+in gb and Master System / Game Gear / SG-1000 files in megadrive remain usable;
+their saves stay in their original folders. One folder level down is fine.
 Optional BIOS files go to nzeus/games/bios. Saves are kept on the console in
 nzeus/games/saves/SYSTEM; removing or updating an app never touches them.
+Save state slots are separate for each emulator. Existing unlabelled states
+are kept in place and are not loaded automatically. Battery saves (.srm) are
+shared; compatibility depends on the emulators.
 Game and BIOS files are not included; the App Store never downloads them.
 
 Source: https://github.com/hedgeg0d/nzeus-emulators

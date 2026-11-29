@@ -154,7 +154,7 @@ static void use_deck_settings(void)
 
 /* ---------------------------------------------------------------- the emulators */
 typedef struct {
-	char name[48], title[48], system[16], files[128];
+	char name[48], title[48], system[16], folder[16], files[128];
 	char dir[600];				/* its folder */
 	char run[256];				/* a player: its run= (program and options); a core: "" */
 	char core[700];				/* a core: its NAME_libretro.so */
@@ -175,6 +175,23 @@ static void manifest_value(const char *path, const char *key, char *out, size_t 
 		if (!strncmp(line, key, kl) && line[kl] == '=') { snprintf(out, n, "%s", line + kl + 1); break; }
 	}
 	fclose(f);
+}
+
+/* Published 1.0 packages predate platform metadata. */
+static const char *legacy_platforms(const char *name, const char *key)
+{
+	static const struct { const char *name, *key, *value; } entries[] = {
+		{ "retro-gambatte", "platforms", "gb gbc" },
+		{ "retro-gambatte", "files.gb", ".gb" }, { "retro-gambatte", "files.gbc", ".gbc" },
+		{ "retro-genesis-plus-gx", "platforms", "megadrive mastersystem gamegear sg1000" },
+		{ "retro-genesis-plus-gx", "files.megadrive", ".md .gen .smd" },
+		{ "retro-genesis-plus-gx", "files.mastersystem", ".sms" },
+		{ "retro-genesis-plus-gx", "files.gamegear", ".gg" },
+		{ "retro-genesis-plus-gx", "files.sg1000", ".sg" },
+	};
+	for (unsigned i = 0; i < sizeof entries / sizeof *entries; i++)
+		if (!strcmp(name, entries[i].name) && !strcmp(key, entries[i].key)) return entries[i].value;
+	return "";
 }
 
 /* the emulators of TYPE (player or core) in the folders of DIR */
@@ -213,7 +230,27 @@ static void find_emus(const char *dir, const char *type)
 			if (cd) closedir(cd);
 			if (!m->core[0]) continue;
 		}
-		nemus++;
+		/* One record per supported platform; system= remains the legacy ROM folder. */
+		memcpy(m->folder, m->system, sizeof m->folder);
+		char platforms[128], *save = NULL, *platform;
+		manifest_value(path, "platforms", platforms, sizeof platforms);
+		int legacy = !platforms[0];
+		if (legacy) snprintf(platforms, sizeof platforms, "%s", legacy_platforms(m->name, "platforms"));
+		if (!platforms[0]) { nemus++; continue; }
+		Emu base_emu = *m;
+		for (platform = strtok_r(platforms, " ", &save); platform && nemus < MAX_EMUS;
+		     platform = strtok_r(NULL, " ", &save)) {
+			char key[48], endings[128];
+			if (strlen(platform) >= sizeof m->system || strspn(platform, "abcdefghijklmnopqrstuvwxyz0123456789") != strlen(platform)) continue;
+			snprintf(key, sizeof key, "files.%s", platform);
+			manifest_value(path, key, endings, sizeof endings);
+			if (!endings[0] && legacy) snprintf(endings, sizeof endings, "%s", legacy_platforms(base_emu.name, key));
+			if (!endings[0]) continue;
+			m = &emus[nemus++];
+			*m = base_emu;
+			snprintf(m->system, sizeof m->system, "%s", platform);
+			snprintf(m->files, sizeof m->files, "%s", endings);
+		}
 	}
 	closedir(d);
 }
@@ -254,6 +291,7 @@ static const char *system_name(const char *id)
 	static const char *const t[][2] = {
 		{ "psx", "PlayStation" }, { "megadrive", "Mega Drive" }, { "nes", "NES" }, { "snes", "SNES" },
 		{ "gb", "Game Boy" }, { "gbc", "Game Boy Color" }, { "gba", "Game Boy Advance" },
+		{ "mastersystem", "Master System" }, { "gamegear", "Game Gear" }, { "sg1000", "SG-1000" },
 	};
 	unsigned i;
 	for (i = 0; i < sizeof t / sizeof *t; i++) if (!strcmp(t[i][0], id)) return t[i][1];
@@ -261,14 +299,14 @@ static const char *system_name(const char *id)
 }
 
 /* ---------------------------------------------------------------- the games */
-typedef struct { char *path; const char *system; } Game;	/* path: ROMS/SYSTEM/... */
+typedef struct { char *path; char system[16], folder[16]; } Game;	/* path: ROMS/SYSTEM/... */
 static Game *games;
 static int ngames, cap;
 static char missing[200];			/* systems with files but no emulator */
 
 static const char *base(const char *p) { const char *s = strrchr(p, '/'); return s ? s + 1 : p; }
 
-static void add_game(const char *path, const char *system)
+static void add_game(const char *path, const char *system, const char *folder)
 {
 	if (ngames == cap) {
 		Game *g = realloc(games, (size_t)(cap ? cap * 2 : 64) * sizeof *g);
@@ -276,7 +314,11 @@ static void add_game(const char *path, const char *system)
 		games = g;
 		cap = cap ? cap * 2 : 64;
 	}
-	if ((games[ngames].path = strdup(path))) games[ngames++].system = system;
+	if ((games[ngames].path = strdup(path))) {
+		snprintf(games[ngames].system, sizeof games[ngames].system, "%s", system);
+		snprintf(games[ngames].folder, sizeof games[ngames].folder, "%s", folder);
+		ngames++;
+	}
 }
 
 /* ROMS/SYSTEM and one folder level below it (discs made of several files) */
@@ -296,7 +338,14 @@ static int scan(const char *dir, const char *system, int depth)
 		if (S_ISDIR(st.st_mode)) { if (depth) files += scan(path, system, 0); continue; }
 		if (!S_ISREG(st.st_mode) || !strcasecmp(e->d_name, "PUT-YOUR-GAMES-HERE.txt")) continue;
 		files++;
-		if (emu_for(system, e->d_name) >= 0) add_game(path, system);
+		/* Prefer the named platform folder, then its historical shared folder. */
+		int match = -1;
+		for (int j = 0; j < nemus; j++)
+			if ((!strcmp(emus[j].system, system) || !strcmp(emus[j].folder, system)) && opens(&emus[j], e->d_name)) {
+				match = j;
+				if (!strcmp(emus[j].system, system)) break;
+			}
+		if (match >= 0) add_game(path, emus[match].system, system);
 	}
 	closedir(d);
 	return files;
@@ -325,7 +374,7 @@ static void find_games(void)
 		snprintf(systems[n], sizeof systems[0], "%.15s", e->d_name);
 		snprintf(path, sizeof path, "%s/%s", roms, e->d_name);
 		files = scan(path, systems[n], 1);
-		for (j = 0; j < nemus; j++) has |= !strcmp(emus[j].system, systems[n]);
+		for (j = 0; j < nemus; j++) has |= !strcmp(emus[j].system, systems[n]) || !strcmp(emus[j].folder, systems[n]);
 		if (files && ngames == before && !has) {
 			size_t l = strlen(missing);
 			snprintf(missing + l, sizeof missing - l, "%s%s", l ? ", " : "", system_name(systems[n]));
@@ -473,7 +522,7 @@ static const Emu *game_argv(int g, char **argv)
 	char *save = NULL, *w;
 	int a = 0;
 
-	snprintf(save_dir, sizeof save_dir, "%s/%s", saves, gm->system);
+	snprintf(save_dir, sizeof save_dir, "%s/%s", saves, gm->folder);
 	if (m->core[0]) {			/* a core: the built-in player, in a process of its own */
 		argv[a++] = self; argv[a++] = "--play"; argv[a++] = (char *)m->core;
 		argv[a++] = gm->path; argv[a++] = save_dir;
@@ -503,6 +552,7 @@ static int run_game(int g, char *msg, size_t n)
 	pid = fork();
 	if (pid == 0) {
 		setenv("HOME", save_dir, 1);	/* (as the Deck starts a player: HOME = SAVES/SYSTEM) */
+		setenv("NZ_EMULATOR_ID", m->name, 1);
 		execv(argv[0], argv);
 		_exit(127);
 	}
@@ -638,7 +688,8 @@ static void run_settings(void)
 			const char *chosen = cfg_emu_for(sys[i]);
 			int k = -1;
 			for (j = 0; j < nemus; j++)
-				if (!strcmp(emus[j].system, sys[i]) && (k < 0 || !strcmp(emus[j].name, chosen))) k = j;
+				if (!strcmp(emus[j].system, sys[i]) && (k < 0 || !strcmp(emus[j].name, chosen) ||
+				    (!chosen[0] && !strcmp(emus[j].name, "retro-gwenesis")))) k = j;
 			snprintf(labels[n], 64, "%s", system_name(sys[i]));
 			snprintf(vals[n], 48, "%s", emus[k].title);
 			it[n] = (GameMenuItem){ labels[n], vals[n] };
@@ -663,7 +714,7 @@ static void run_settings(void)
 			const char *s = sys[sel - 2], *chosen = cfg_emu_for(s);
 			int list[MAX_EMUS], m = 0, cur = 0;
 			for (j = 0; j < nemus; j++)
-				if (!strcmp(emus[j].system, s)) { if (!strcmp(emus[j].name, chosen)) cur = m; list[m++] = j; }
+				if (!strcmp(emus[j].system, s)) { if (!strcmp(emus[j].name, chosen) || (!chosen[0] && !strcmp(emus[j].name, "retro-gwenesis"))) cur = m; list[m++] = j; }
 			cfg_set_emu(s, emus[list[(cur + m + step) % m]].name);
 		}
 	}

@@ -93,6 +93,7 @@ grep -v '^#' "$HERE/cores/cores.txt" | while IFS='|' read -r name title system f
     cp "$s/$lic" "$d/LICENSE.txt"
     printf 'name=%s\nversion=1.0\ntitle=%s\ntype=core\nfiles=%s\nsystem=%s\nlicense=LICENSE.txt\n' \
         "$name" "$title" "$files" "$system" > "$d/nzeus-app.txt"
+    cat "$HERE/cores/platforms/$name.txt" >> "$d/nzeus-app.txt"
     sed -e "s|@TITLE@|$title|g" -e "s|@SYSTEM@|$system|g" -e "s|@FILES@|$files|g" -e "s|@REPO@|$repo|g" \
         -e "s|@COMMIT@|$(git -C "$s" rev-parse HEAD)|g" -e "s|@LICENSE@|$licname|g" "$HERE/cores/README.txt.in" > "$d/README.txt"
     python3 "$HERE/tools/make_release.py" "$d" "$OUT" "$URL" "$licname" "$summary"

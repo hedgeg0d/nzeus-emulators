@@ -1,5 +1,5 @@
 name=nzeus-emulators
-version=1.0.1
+version=1.0
 title=Retro Games
 type=hub
 run=nzeus-emulators

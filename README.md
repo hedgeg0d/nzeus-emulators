@@ -97,3 +97,30 @@ GPL-3.0 (`LICENSE`). The menu font is Montserrat (SIL OFL 1.1,
 (`licenses/libretro-h-MIT.txt`). Each core keeps its own license, shipped in
 its package (Snes9x and Genesis Plus GX are non-commercial; Gwenesis is
 AGPL-3.0).
+
+### Platform metadata
+
+Each player or core lists its platforms in `platforms=` and the extensions for
+each one in `files.PLATFORM=`. The existing `system=` and `files=` fields remain
+for compatibility with the Deck and older packages. The hub accepts both the
+platform folder and the package's legacy `system` folder. Saves stay under the
+folder where the game was found. When multiple installed packages support a
+platform, Emulators settings chooses between them for that platform.
+
+| Package | Platforms |
+|---|---|
+| `nzeus-pcsx` | PlayStation |
+| `retro-gambatte` | Game Boy, Game Boy Color |
+| `retro-fceumm` | NES |
+| `retro-snes9x2005` | SNES |
+| `retro-genesis-plus-gx` | Mega Drive, Master System, Game Gear, SG-1000 |
+| `retro-gwenesis` | Mega Drive |
+
+### Save states
+
+Each libretro package keeps its four state slots under
+`SAVES/SYSTEM/.states/PACKAGE/ROM.st1` through `.st4`. States from different
+cores are not interchangeable and never share a slot. Existing unlabelled
+states remain in place and are not loaded automatically because their core is
+unknown. Battery-backed `.srm` saves remain shared; compatibility depends on
+the cores. PCSX4ALL keeps its existing separate state and memory-card folders.

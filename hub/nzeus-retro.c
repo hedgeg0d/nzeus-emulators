@@ -40,6 +40,8 @@
 #include <unistd.h>
 #include "hw.h"
 #include "libretro.h"
+#include "select_hold.h"
+#include "state_paths.h"
 #include "gameui.h"
 #include "hw_ge.h"
 
@@ -436,7 +438,8 @@ static void volume_step(int d)
  * to the game at once (SELECT + START still leaves). */
 #define MENU_HOLD_MS 2000
 #define SELECT_BIT (1u << RETRO_DEVICE_ID_JOYPAD_SELECT)
-static long sel_held_since, sel_tap_until;
+static SelectHold sel_hold;
+static long sel_tap_until;
 static int sel_swallow, menu_wanted;
 
 static void poll_buttons(void)
@@ -447,21 +450,20 @@ static void poll_buttons(void)
 	long t = now_ms();
 
 	if (sel_tap_until && t >= sel_tap_until) { pad &= ~SELECT_BIT; sel_tap_until = 0; }
-	if (sel_held_since && t - sel_held_since >= MENU_HOLD_MS) { sel_held_since = 0; sel_swallow = 1; menu_wanted = 1; }
 	for (i = 0; i < ndev; i++)
 		while (read(devs[i].fd, &ev, sizeof ev) == (ssize_t)sizeof ev) {
 			if (ev.type != EV_KEY || ev.value == 2) continue;
 			if (ev.code == KEY_ESC) {
-				if (ev.value == 1) { sel_held_since = now_ms() | 1; sel_swallow = 0; continue; }
+				if (ev.value == 1) { select_hold_start(&sel_hold, (uint32_t)now_ms()); sel_swallow = 0; continue; }
 				if (sel_swallow) { sel_swallow = 0; continue; }
-				if (sel_held_since) {			/* a short press: down now, up a moment later */
-					sel_held_since = 0;
+				if (sel_hold.active) {			/* a short press: down now, up a moment later */
+					select_hold_cancel(&sel_hold);
 					pad |= SELECT_BIT;
 					sel_tap_until = now_ms() + 100;
 					continue;
 				}
-			} else if (ev.value == 1 && sel_held_since) {
-				sel_held_since = 0;
+			} else if (ev.value == 1 && sel_hold.active) {
+				select_hold_cancel(&sel_hold);
 				pad |= SELECT_BIT;
 			}
 			for (k = 0; k < sizeof keymap / sizeof *keymap; k++)
@@ -472,6 +474,9 @@ static void poll_buttons(void)
 			if (ev.value == 1 && ev.code == KEY_VOLUMEUP) volume_step(10);
 			if (ev.value == 1 && ev.code == KEY_VOLUMEDOWN) volume_step(-10);
 		}
+	if (select_hold_due(&sel_hold, (uint32_t)now_ms(), MENU_HOLD_MS)) {
+		select_hold_cancel(&sel_hold); sel_swallow = 1; menu_wanted = 1;
+	}
 	if ((pad & (1u << RETRO_DEVICE_ID_JOYPAD_SELECT)) && (pad & (1u << RETRO_DEVICE_ID_JOYPAD_START)))
 		quit = 1;					/* SELECT + START */
 }
@@ -482,11 +487,11 @@ static void poll_buttons(void)
 enum { M_FPS, M_GE, M_PIC, M_VOL, M_SLOT, M_SAVE, M_LOAD, M_BACK, M_QUIT, M_COUNT };
 
 /* ---------- save states ----------
- * SAVE_DIR/<rom file name>.st1 .. .st4: the core's whole state (retro_serialize),
+ * SAVE_DIR/.states/EMULATOR/<rom file name>.st1 .. .st4: the core's whole state,
  * written from the menu. A state is only good for the same game and the same
  * core build, so a file of another size is refused rather than fed to the core. */
 #define STATE_SLOTS 4
-static char state_prefix[540];
+static char state_dir[2048], state_prefix[4096];
 static char state_msg[48];			/* shown in the menu's bottom line until a key is pressed */
 static int state_slot = 1;
 
@@ -496,22 +501,23 @@ static void state_path(int slot, char *out, size_t n) { snprintf(out, n, "%s%d",
 
 static int state_exists(int slot)
 {
-	char path[560];
+	char path[4112];
 	struct stat st;
 
 	state_path(slot, path, sizeof path);
-	return stat(path, &st) == 0 && st.st_size > 0;
+	return state_prefix[0] && stat(path, &st) == 0 && st.st_size > 0;
 }
 
 static void state_save(void)
 {
-	char path[560], tmp[570];
+	char path[4112], tmp[4120];
 	size_t n;
 	void *buf;
 	FILE *f;
 	int ok;
 
 	if (!state_supported()) { snprintf(state_msg, sizeof state_msg, "This core has no save states"); return; }
+	if (!state_prefix[0] || state_make_dirs(save_dir, state_dir)) { snprintf(state_msg, sizeof state_msg, "Could not create state folder"); return; }
 	n = core_ser_size();
 	buf = malloc(n);
 	if (!buf) { snprintf(state_msg, sizeof state_msg, "Not enough memory"); return; }
@@ -536,7 +542,7 @@ static void state_save(void)
 /* 1 when the game now is the saved one */
 static int state_load(void)
 {
-	char path[560];
+	char path[4112];
 	size_t n;
 	void *buf;
 	long sz;
@@ -544,6 +550,7 @@ static int state_load(void)
 	int ok;
 
 	if (!state_supported()) { snprintf(state_msg, sizeof state_msg, "This core has no save states"); return 0; }
+	if (!state_prefix[0]) { snprintf(state_msg, sizeof state_msg, "State path is too long"); return 0; }
 	state_path(state_slot, path, sizeof path);
 	f = fopen(path, "rb");
 	if (!f) { snprintf(state_msg, sizeof state_msg, "Slot %d is empty", state_slot); return 0; }
@@ -654,7 +661,8 @@ static void run_menu(void)
 	menu_back = menu_buf = NULL;
 	cfg_save();
 	pad = 0;
-	sel_held_since = sel_tap_until = 0;
+	select_hold_cancel(&sel_hold);
+	sel_tap_until = 0;
 	sel_swallow = 0;
 	gw = 0;						/* the next picture redraws the whole screen, borders too */
 }
@@ -938,7 +946,12 @@ int retro_main(int argc, char **argv)
 	base = base ? base + 1 : rom;
 	snprintf(srm_path, sizeof srm_path, "%s/%s.srm", save_dir, base);
 	snprintf(cfg_path, sizeof cfg_path, "%s/%s.nzeus", save_dir, base);
-	snprintf(state_prefix, sizeof state_prefix, "%s/%s.st", save_dir, base);
+	const char *state_id = getenv("NZ_EMULATOR_ID");
+	if (!state_id || !*state_id || strspn(state_id, "abcdefghijklmnopqrstuvwxyz0123456789+.-") != strlen(state_id) ||
+	    !strcmp(state_id, ".") || !strcmp(state_id, "..")) state_id = core;
+	if (state_core_dir(state_dir, sizeof state_dir, save_dir, state_id) ||
+	    snprintf(state_prefix, sizeof state_prefix, "%s/%s.st", state_dir, base) >= (int)sizeof state_prefix)
+		state_prefix[0] = 0;
 	{
 		const char *env = getenv("NZ_GE");			/* the Deck's setting for all games */
 		ge_default = !env || atoi(env) != 0;

@@ -106,6 +106,31 @@ class Hub(unittest.TestCase):
         games = {l.split(" | ")[1].rsplit("/", 1)[1]: l.split()[1] for l in self.listing() if l.startswith("GAME ")}
         self.assertEqual(games["Sonic.md"], "retro-genesis-plus-gx", "the choice in the settings wins")
 
+    def test_platform_metadata_and_legacy_folders(self):
+        self.core("retro-genesis-plus-gx", "megadrive", ".md .sms .gg", "gx_libretro.so")
+        self.core("retro-gwenesis", "megadrive", ".md", "gwenesis_libretro.so")
+        self.core("retro-gambatte", "gb", ".gb .gbc", "gambatte_libretro.so")
+        for name in ("retro-genesis-plus-gx", "retro-gwenesis", "retro-gambatte"):
+            path = self.cores / name / "nzeus-app.txt"
+            path.write_text(path.read_text() + (REPO / "cores" / "platforms" / f"{name}.txt").read_text())
+        for rom in ("megadrive/Sonic.md", "megadrive/Alex.sms", "megadrive/Columns.gg",
+                    "gb/Tetris.gb", "gb/Pokemon.gbc", "gbc/Crystal.gbc"):
+            self.rom(rom)
+        games = [line for line in self.listing() if line.startswith("GAME ")]
+        self.assertEqual(len(games), 6, games)
+        self.assertTrue(any("retro-gwenesis" in line and "Sonic.md" in line for line in games))
+        self.assertTrue(any("retro-genesis-plus-gx" in line and "Alex.sms" in line and
+                            f"HOME={self.saves}/megadrive" in line for line in games))
+        self.assertTrue(any("retro-gambatte" in line and "Pokemon.gbc" in line and
+                            f"HOME={self.saves}/gb" in line for line in games))
+        write(self.saves / "nzeus-emulators.cfg", "emu.megadrive retro-genesis-plus-gx\n")
+        self.assertTrue(any("retro-genesis-plus-gx" in line and "Sonic.md" in line for line in self.listing()))
+        self.core("retro-alt-gbc", "gbc", ".gbc", "alt_libretro.so")
+        write(self.saves / "nzeus-emulators.cfg", "emu.megadrive retro-genesis-plus-gx\nemu.gbc retro-alt-gbc\n")
+        games = [line for line in self.listing() if line.startswith("GAME ")]
+        self.assertTrue(any("retro-alt-gbc" in line and "Pokemon.gbc" in line for line in games))
+        self.assertTrue(any("retro-gambatte" in line and "Tetris.gb" in line for line in games))
+
     def test_nothing_installed(self):
         self.rom("psx/Game.cue")
         self.assertEqual(self.listing(), ["MISSING PlayStation"])

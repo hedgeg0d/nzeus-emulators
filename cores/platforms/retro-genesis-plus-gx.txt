@@ -1,0 +1,5 @@
+platforms=megadrive mastersystem gamegear sg1000
+files.megadrive=.md .gen .smd
+files.mastersystem=.sms
+files.gamegear=.gg
+files.sg1000=.sg

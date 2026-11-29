@@ -6,3 +6,5 @@ run=nzeus-pcsx -iso {file}
 files=.cue .iso .pbp
 system=psx
 license=gpl.txt
+platforms=psx
+files.psx=.cue .iso .pbp

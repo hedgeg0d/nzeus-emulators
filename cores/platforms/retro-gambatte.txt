@@ -1,0 +1,3 @@
+platforms=gb gbc
+files.gb=.gb
+files.gbc=.gbc

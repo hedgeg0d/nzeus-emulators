@@ -1,0 +1,13 @@
+@TITLE@ for Retro Games (nzeus-emulators) on NZEUS Deck
+
+A libretro core: the emulator part that the Retro Games app loads. It is not
+a program of its own; open your games from the Retro Games tile.
+
+Games: copy your own @FILES@ files to the SD card, folder
+nzeus/games/roms/@SYSTEM@ (USB cable or the Files app). Saves and save states
+go to nzeus/games/saves/@SYSTEM@ on the console. Game and BIOS files are not
+included; the App Store never downloads them.
+
+Source: @REPO@ at commit @COMMIT@,
+built by https://github.com/hedgeg0d/nzeus-emulators (build.sh).
+License: @LICENSE@, the full text is in LICENSE.txt.

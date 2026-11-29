@@ -1,0 +1,7 @@
+name=nzeus-emulators
+version=1.0
+title=Retro Games
+type=hub
+run=nzeus-emulators
+settings=--settings
+license=LICENSE.txt

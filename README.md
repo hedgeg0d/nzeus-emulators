@@ -92,11 +92,16 @@ PC tests: `python3 tests/test_emulators.py`.
 
 ## License
 
-GPL-3.0 (`LICENSE`). The menu font is Montserrat (SIL OFL 1.1,
-`licenses/Montserrat-OFL-1.1.txt`); `libretro.h` is MIT
-(`licenses/libretro-h-MIT.txt`). Each core keeps its own license, shipped in
-its package (Snes9x and Genesis Plus GX are non-commercial; Gwenesis is
-AGPL-3.0).
+All code in this repository is GPL-3.0 (`LICENSE`), except:
+
+- the menu font, Montserrat: SIL OFL 1.1 (`licenses/Montserrat-OFL-1.1.txt`);
+- `common/libretro.h`: MIT (`licenses/libretro-h-MIT.txt`);
+- `common/hc16xx-ge.h`: GPL-2.0 WITH Linux-syscall-note;
+- the emulator cores. They are not part of this repository: `build.sh` downloads
+  each one at a pinned commit and packs it separately, and each keeps its own
+  licence, shipped in its package. Snes9x 2005 and Genesis Plus GX are
+  non-commercial, Gwenesis is AGPL-3.0, Gambatte and FCEUmm are GPL-2.0. The hub
+  loads a core at run time through the libretro API and does not link it in.
 
 ### Platform metadata
 

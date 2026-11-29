@@ -9,13 +9,13 @@
 # e.g. v1.0).
 #
 #   nzeus-emulators   the Games app (games list, settings, the libretro player)
-#   nzeus-ps1         PlayStation (PCSX4ALL, the nzeus-pcsx4all tree in PCSX4ALL)
+#   nzeus-pcsx         PlayStation (PCSX4ALL, the nzeus-pcsx4all tree in PCSX4ALL)
 #   retro-*           the libretro cores in cores/cores.txt, from pinned commits
 #
 # Needs clang + lld, GNU strip for mipsel, a Debian 12 mipsel sysroot (SYSROOT),
 # git and the network (the cores' sources), python3, and GCC 12 for mipsel
 # (GCC_CROSS, default mipsel-linux-gnu-gcc-12: Gwenesis, with its profile).
-# nzeus-ps1 is built by its own Makefile: PS1_MAKE_ARGS are passed to it
+# nzeus-pcsx is built by its own Makefile: PS1_MAKE_ARGS are passed to it
 # (default: its own default build), PS1_BIN takes an already built program.
 set -euo pipefail
 OUT=${1:?usage: build.sh OUT TAG}
@@ -54,7 +54,7 @@ printf '#!/bin/sh\nexec clang %s -O2 -fPIC "$@" -Wl,-z,execstack -lgcc_s\n' "$TA
 printf '#!/bin/sh\nexec clang++ %s -I%s/usr/include/c++/12 -I%s/usr/include/mipsel-linux-gnu/c++/12 -O2 -fPIC "$@" -Wl,-z,execstack -lgcc_s\n' \
     "$TARGET" "$SYSROOT" "$SYSROOT" > "$CXX_WRAP"
 chmod +x "$CC_WRAP" "$CXX_WRAP"
-PARTS=nzeus-ps1
+PARTS=nzeus-pcsx
 rm -f "$WORK/parts"
 grep -v '^#' "$HERE/cores/cores.txt" | while IFS='|' read -r name title system files repo commit args lib lic licname summary; do
     s=$WORK/src/$name
@@ -99,18 +99,18 @@ grep -v '^#' "$HERE/cores/cores.txt" | while IFS='|' read -r name title system f
     echo "$name" >> "$WORK/parts"
 done
 
-# ---- PlayStation: nzeus-ps1 from the nzeus-pcsx4all tree
-P=$STAGE/nzeus-ps1
+# ---- PlayStation: nzeus-pcsx from the nzeus-pcsx4all tree
+P=$STAGE/nzeus-pcsx
 mkdir -p "$P"
 if test -n "${PS1_BIN:-}"; then
-    cp "$PS1_BIN" "$P/nzeus-ps1"
+    cp "$PS1_BIN" "$P/nzeus-pcsx"
 else
     # shellcheck disable=SC2086
     make -C "$PCSX4ALL/nzeus" -j"$(nproc)" NZEUS_EMULATORS="$HERE" OUT="$WORK/ps1" ${PS1_MAKE_ARGS:-}
-    cp "$WORK/ps1/nzeus-ps1" "$P/nzeus-ps1"
+    cp "$WORK/ps1/nzeus-ps1" "$P/nzeus-pcsx"
 fi
-"${CROSS_STRIP:-mipsel-linux-gnu-strip}" --strip-unneeded "$P/nzeus-ps1"   # (GNU strip: llvm-strip refuses this static GCC program)
-cp "$HERE/players/nzeus-ps1/nzeus-app.txt" "$HERE/players/nzeus-ps1/README.txt" "$P/"
+"${CROSS_STRIP:-mipsel-linux-gnu-strip}" --strip-unneeded "$P/nzeus-pcsx"   # (GNU strip: llvm-strip refuses this static GCC program)
+cp "$HERE/players/nzeus-pcsx/nzeus-app.txt" "$HERE/players/nzeus-pcsx/README.txt" "$P/"
 cp "$PCSX4ALL/gpl.txt" "$P/gpl.txt"
 python3 "$HERE/tools/make_release.py" "$P" "$OUT" "$URL" "GPL-3.0" "PlayStation for Retro Games (PCSX4ALL)"
 
@@ -119,7 +119,7 @@ python3 "$HERE/tools/make_release.py" "$H" "$OUT" "$URL" "GPL-3.0" \
     "Retro Games: your own console games, with the emulators below" "$PARTS $(tr '\n' ' ' < "$WORK/parts" | sed 's/ $//')"
 rm -f "$WORK/parts"
 # (the Games app's row first, then the players: the store lists them in the file's order)
-{ grep '^nzeus-emulators	' "$OUT/nzeus-apps.rows"; grep '^nzeus-ps1	' "$OUT/nzeus-apps.rows"
-  grep -v '^nzeus-emulators	\|^nzeus-ps1	' "$OUT/nzeus-apps.rows"; } > "$OUT/rows.tmp"
+{ grep '^nzeus-emulators	' "$OUT/nzeus-apps.rows"; grep '^nzeus-pcsx	' "$OUT/nzeus-apps.rows"
+  grep -v '^nzeus-emulators	\|^nzeus-pcsx	' "$OUT/nzeus-apps.rows"; } > "$OUT/rows.tmp"
 mv "$OUT/rows.tmp" "$OUT/nzeus-apps.rows"
 echo "done: $OUT"

@@ -12,7 +12,7 @@ on its own.
 | Package | Type | What |
 |---|---|---|
 | `nzeus-emulators` | hub | the Games app: the **Retro Games** Home tile, one list of the user's games, its settings (Settings > Games > Games app settings), and the libretro player built in |
-| `nzeus-ps1` | player | PlayStation: [nzeus-pcsx4all](https://github.com/hedgeg0d/nzeus-pcsx4all) (PCSX4ALL with its MIPS recompiler) |
+| `nzeus-pcsx` | player | PlayStation: [nzeus-pcsx4all](https://github.com/hedgeg0d/nzeus-pcsx4all) (PCSX4ALL with its MIPS recompiler) |
 | `retro-gambatte` | core | Game Boy, Game Boy Color |
 | `retro-fceumm` | core | NES |
 | `retro-snes9x2005` | core | SNES |
@@ -44,7 +44,7 @@ core with its built-in player (`nzeus-emulators --play CORE ROM SAVES/SYSTEM`)
 in a process of its own. `nzeus-emulators --list` prints what it found and
 each game's command, without the screen.
 
-PlayStation BIOS: `nzeus-ps1` uses an original BIOS from `NZ_GAMES_BIOS`
+PlayStation BIOS: `nzeus-pcsx` uses an original BIOS from `NZ_GAMES_BIOS`
 when there is one (`scph1001.bin`, `scph5501.bin`, ... any case), otherwise
 PCSX4ALL's HLE BIOS.
 
@@ -54,10 +54,10 @@ PCSX4ALL's HLE BIOS.
 |---|---|
 | `hub/games.c` | the games list, settings, starting games |
 | `hub/nzeus-retro.c` | the libretro player (the in-game menu, save states, GE scaling) |
-| `common/` | shared with `nzeus-ps1`: the menu and its fonts (`gameui.c`), the 2D engine (`hw_ge.c`, `hc16xx-ge.h` from the Deck's GE driver), the sound card (`hw_sound.c`, from the Deck's `hw_modern.c`) |
+| `common/` | shared with `nzeus-pcsx`: the menu and its fonts (`gameui.c`), the 2D engine (`hw_ge.c`, `hc16xx-ge.h` from the Deck's GE driver), the sound card (`hw_sound.c`, from the Deck's `hw_modern.c`) |
 | `cores/cores.txt` | the cores: upstream repository, pinned commit, build arguments, license |
 | `cores/gwenesis/` | the libretro wrapper around Gwenesis, and its PGO profile |
-| `players/nzeus-ps1/` | its description and README for the package |
+| `players/nzeus-pcsx/` | its description and README for the package |
 | `build.sh`, `tools/make_release.py` | build everything and pack the release files |
 
 ## Building the release
@@ -71,7 +71,7 @@ Needs clang + lld, a Debian 12 mipsel sysroot (`SYSROOT`), git and the network
 nzeus-pcsx4all tree (`PCSX4ALL`). The hub and most cores are built with clang
 `-O2` for MIPS32r2; Gwenesis with GCC 12 `-O3 -march=74kc` and the profile in
 `cores/gwenesis/pgo/` (PGO, taken while playing on the console).
-`PS1_MAKE_ARGS` go to nzeus-ps1's Makefile (for example the GCC build:
+`PS1_MAKE_ARGS` go to nzeus-pcsx's Makefile (for example the GCC build:
 `TOOLCHAIN=gcc GCC_SUFFIX=-12`); `PS1_BIN` takes an already built program.
 
 `OUT` gets `NAME-VERSION.tar.gz` for each package (no folder inside, the same
@@ -86,7 +86,7 @@ hub's program rather than shipped as a second one.
 
 Everything targets MIPS32r2, little-endian, hard float. The hub is linked
 dynamically against Debian 12's glibc (it loads the cores with `dlopen`);
-`nzeus-ps1` is static.
+`nzeus-pcsx` is static.
 
 PC tests: `python3 tests/test_emulators.py`.
 

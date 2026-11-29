@@ -1,8 +1,8 @@
-name=nzeus-ps1
+name=nzeus-pcsx
 version=1.0
 title=PlayStation
 type=player
-run=nzeus-ps1 -iso {file}
+run=nzeus-pcsx -iso {file}
 files=.cue .iso .pbp
 system=psx
 license=gpl.txt

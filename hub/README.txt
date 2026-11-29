@@ -4,17 +4,18 @@ The home of your own console games: one list of the games on the SD card,
 started with the right emulator, full screen.
 
   A          play the game
+  SELECT     help
   START      settings (GE scaling, FPS counter, which emulator for a system)
   B          back to the Deck
   In a game: hold SELECT 2 s for its menu (save states, FPS, GE, volume),
              SELECT + START leaves it.
 
 The emulators are App Store packages of their own (this app's parts):
-nzeus-ps1 (PlayStation) and the retro-* cores. Install the ones you need.
+nzeus-pcsx (PlayStation) and the retro-* cores. Install the ones you need.
 
 Games go to the SD card, nzeus/games/roms/SYSTEM (psx, megadrive, nes, snes,
 gb; Game Boy Color games go to gb too), one folder level down is fine.
-BIOS files go to nzeus/games/bios. Saves are kept on the console in
+Optional BIOS files go to nzeus/games/bios. Saves are kept on the console in
 nzeus/games/saves/SYSTEM; removing or updating an app never touches them.
 Game and BIOS files are not included; the App Store never downloads them.
 

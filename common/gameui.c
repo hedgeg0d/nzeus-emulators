@@ -66,7 +66,7 @@ int gameui_text_width(const char *s, const GameFont *f)
 	return w;
 }
 
-void gameui_text(uint16_t *fb, int x, int y, const char *s, const GameFont *f, uint32_t rgb)
+void gameui_text_clip(uint16_t *fb, int x, int y, const char *s, const GameFont *f, uint32_t rgb, int left, int right)
 {
 	int baseline = y + f->line_height - f->base_line;
 
@@ -78,11 +78,16 @@ void gameui_text(uint16_t *fb, int x, int y, const char *s, const GameFont *f, u
 			int a = (f->bitmap[g->offset + i / 2] >> ((i & 1) ? 0 : 4)) & 15;
 			int px = x + g->x + i % g->w, py = top + i / g->w;
 
-			if (a && px >= 0 && px < GAMEUI_W && py >= 0 && py < GAMEUI_H)
+			if (a && px >= 0 && px < GAMEUI_W && px >= left && px < right && py >= 0 && py < GAMEUI_H)
 				blend(fb + py * GAMEUI_W + px, rgb, a * 17);
 		}
 		x += g->advance;
 	}
+}
+
+void gameui_text(uint16_t *fb, int x, int y, const char *s, const GameFont *f, uint32_t rgb)
+{
+	gameui_text_clip(fb, x, y, s, f, rgb, 0, GAMEUI_W);
 }
 
 /* ---------- shapes ---------- */

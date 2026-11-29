@@ -28,6 +28,7 @@ void gameui_theme_string(const GameTheme *t, char *out, unsigned n);
 int gameui_text_width(const char *s, const GameFont *f);
 /* y = the top of the text line */
 void gameui_text(uint16_t *fb, int x, int y, const char *s, const GameFont *f, uint32_t rgb);
+void gameui_text_clip(uint16_t *fb, int x, int y, const char *s, const GameFont *f, uint32_t rgb, int left, int right);
 /* alpha 0..255 */
 void gameui_round_rect(uint16_t *fb, int x, int y, int w, int h, int r, uint32_t rgb, int alpha);
 void gameui_dim(uint16_t *fb);			/* darkens the whole screen (behind the menu) */

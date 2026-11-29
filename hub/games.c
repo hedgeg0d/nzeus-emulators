@@ -31,6 +31,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include "gameui.h"
 #include "hw.h"
@@ -427,7 +428,7 @@ static void swallow_held(void)
 }
 
 /* the next button press (a key code; arrows also repeat), waiting for it */
-static int next_key(void)
+static int next_key(int timeout_ms)
 {
 	struct pollfd p[4];
 	struct input_event ev;
@@ -446,7 +447,7 @@ static int next_key(void)
 			p[i].events = POLLIN;
 		}
 		if (!nin) return KEY_ESC;		/* (no buttons: nothing can be done here) */
-		poll(p, (nfds_t)nin, -1);
+		if (poll(p, (nfds_t)nin, timeout_ms) == 0) return -1;
 	}
 }
 
@@ -550,15 +551,15 @@ static void bars(const char *title, const char *right, const char *hint)
 		    h, &gamefont_16, t->muted);
 }
 
-static void draw_list(int sel, int top, const char *title, const char *msg)
+static void draw_list(int sel, int top, const char *title, const char *msg, unsigned long elapsed)
 {
 	const GameTheme *t = gameui_theme();
-	char count[32], name[200], hint[64];
+	char count[32], name[256], hint[96];
 	int i, y = BAR_H + 4;
 
 	fill(t->bg);
 	snprintf(count, sizeof count, ngames ? "%d / %d" : "", sel + 1, ngames);
-	snprintf(hint, sizeof hint, "%c  Play      START  Settings      %c  Back", name_accept, name_back);
+	snprintf(hint, sizeof hint, "%c Play    SELECT Help    START Settings    %c Back", name_accept, name_back);
 	bars(title, count, msg[0] ? msg : hint);
 	for (i = top; i < ngames && i < top + ROWS; i++, y += ROW_H) {
 		const char *sys = system_name(games[i].system);
@@ -570,8 +571,19 @@ static void draw_list(int sel, int top, const char *title, const char *msg)
 			fg = dim = t->on_accent;
 		}
 		snprintf(name, sizeof name, "%s", base(games[i].path));
-		fit(name, &gamefont_22, W - 64 - sw);
-		gameui_text(buf, 20, y + (ROW_H - gamefont_22.line_height) / 2, name, &gamefont_22, fg);
+		int width = W - 64 - sw, overflow = gameui_text_width(name, &gamefont_22) - width;
+		if (i == sel && overflow > 0) {
+			/* Pause at each end, then move in both directions at 35 px/s. */
+			unsigned long travel = (unsigned long)overflow * 1000 / 35;
+			unsigned long phase = elapsed % (2 * travel + 2400);
+			int offset = phase < 1200 ? 0 : phase < 1200 + travel ? (int)((phase - 1200) * 35 / 1000) :
+			             phase < 2400 + travel ? overflow : overflow - (int)((phase - 2400 - travel) * 35 / 1000);
+			gameui_text_clip(buf, 20 - offset, y + (ROW_H - gamefont_22.line_height) / 2,
+			                 name, &gamefont_22, fg, 20, 20 + width);
+		} else {
+			fit(name, &gamefont_22, width);
+			gameui_text(buf, 20, y + (ROW_H - gamefont_22.line_height) / 2, name, &gamefont_22, fg);
+		}
 		gameui_text(buf, W - 20 - sw, y + (ROW_H - gamefont_16.line_height) / 2, sys, &gamefont_16, dim);
 	}
 	if (!ngames) {				/* where the games go, and what is missing */
@@ -637,7 +649,7 @@ static void run_settings(void)
 		snprintf(hint, sizeof hint, "LEFT / RIGHT change      %c back", name_back);
 		gameui_menu(buf, "Emulators", it, n, sel, hint);
 		show();
-		c = next_key();
+		c = next_key(-1);
 		if (c == KEY_UP) sel = (sel + n - 1) % n;
 		else if (c == KEY_DOWN) sel = (sel + 1) % n;
 		else if (c == KEY_LEFT) step = -1;
@@ -658,11 +670,46 @@ static void run_settings(void)
 	cfg_save();
 }
 
+/* A compact guide, using the same theme as the games list. */
+static void run_help(void)
+{
+	const GameTheme *t = gameui_theme();
+	char hint[48], controls[100];
+	fill(t->bg);
+	snprintf(hint, sizeof hint, "SELECT or %c  Back", name_back);
+	bars("Retro Games help", NULL, hint);
+	gameui_round_rect(buf, 18, 58, W - 36, H - 108, t->radius, t->surface, 255);
+	gameui_text(buf, 38, 76, "CONTROLS", &gamefont_16, t->accent);
+	snprintf(controls, sizeof controls, "%c Play     START Settings     %c Back", name_accept, name_back);
+	gameui_text(buf, 38, 102, controls, &gamefont_16, t->text);
+	gameui_text(buf, 38, 128, "UP / DOWN Choose     LEFT / RIGHT Page", &gamefont_16, t->text);
+	gameui_text(buf, 38, 162, "IN A GAME", &gamefont_16, t->accent);
+	gameui_text(buf, 38, 188, "Hold SELECT 2 seconds: game menu", &gamefont_16, t->text);
+	gameui_text(buf, 38, 214, "SELECT + START: return to the list", &gamefont_16, t->text);
+	gameui_text(buf, 38, 248, "YOUR FILES", &gamefont_16, t->accent);
+	gameui_text(buf, 38, 274, "SD: nzeus/games/roms/SYSTEM", &gamefont_16, t->text);
+	gameui_text(buf, 38, 300, "SD: nzeus/games/bios  (optional)", &gamefont_16, t->text);
+	gameui_text(buf, 38, 326, "Console: nzeus/games/saves/SYSTEM", &gamefont_16, t->text);
+	show();
+	for (;;) {
+		int c = next_key(-1);
+		if (c == KEY_ESC || c == key_back || c == key_accept || c == KEY_ENTER) return;
+	}
+}
+
+static unsigned long now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (unsigned long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 /* ---------------------------------------------------------------- the list */
 static void run_list(const char *title)
 {
 	char msg[160] = "";
 	int sel = 0, top = 0;
+	unsigned long selected_at = now_ms();
 
 	for (;;) {
 		int c;
@@ -670,9 +717,12 @@ static void run_list(const char *title)
 		if (sel >= ngames) sel = ngames ? ngames - 1 : 0;
 		if (sel < top) top = sel;
 		if (sel >= top + ROWS) top = sel - ROWS + 1;
-		draw_list(sel, top, title, msg);
-		c = next_key();
+		draw_list(sel, top, title, msg, now_ms() - selected_at);
+		c = next_key(ngames && gameui_text_width(base(games[sel].path), &gamefont_22) >
+		             W - 64 - gameui_text_width(system_name(games[sel].system), &gamefont_16) ? 80 : -1);
+		if (c == -1) continue;
 		msg[0] = 0;
+		int old_sel = sel;
 		switch (c) {
 		case KEY_UP: if (ngames) sel = (sel + ngames - 1) % ngames; break;
 		case KEY_DOWN: if (ngames) sel = (sel + 1) % ngames; break;
@@ -683,11 +733,12 @@ static void run_list(const char *title)
 			find_games();		/* (another emulator may now play them) */
 			break;
 		case KEY_VOLUMEUP: case KEY_VOLUMEDOWN: volume_key(c, msg, sizeof msg); break;
-		case KEY_ESC: return;
+		case KEY_ESC: run_help(); break;
 		default:
 			if (c == key_back) return;
 			if (c == key_accept && ngames && run_game(sel, msg, sizeof msg)) return;	/* (the screen was lost) */
 		}
+		if (sel != old_sel || c == KEY_ESC) selected_at = now_ms();
 	}
 }
 

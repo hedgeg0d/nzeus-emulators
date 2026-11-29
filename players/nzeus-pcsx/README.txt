@@ -1,4 +1,4 @@
-PlayStation (nzeus-ps1) for NZEUS Deck
+PlayStation (nzeus-pcsx) for NZEUS Deck
 
 PCSX4ALL with its MIPS recompiler, made for this console
 (https://github.com/hedgeg0d/nzeus-pcsx4all). Open your games from the

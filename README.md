@@ -57,6 +57,7 @@ PCSX4ALL's HLE BIOS.
 | `common/` | shared with `nzeus-pcsx`: the menu and its fonts (`gameui.c`), the 2D engine (`hw_ge.c`, `hc16xx-ge.h` from the Deck's GE driver), the sound card (`hw_sound.c`, from the Deck's `hw_modern.c`) |
 | `cores/cores.txt` | the cores: upstream repository, pinned commit, build arguments, license |
 | `cores/gwenesis/` | the libretro wrapper around Gwenesis, and its PGO profile |
+| `cores/snes9x2005/` | the Snes9x 2005 PGO profile |
 | `players/nzeus-pcsx/` | its description and README for the package |
 | `build.sh`, `tools/make_release.py` | build everything and pack the release files |
 
@@ -69,8 +70,9 @@ PCSX4ALL's HLE BIOS.
 Needs clang + lld, a Debian 12 mipsel sysroot (`SYSROOT`), git and the network
 (the cores' pinned sources), python3, GCC 12 for mipsel (`GCC_CROSS`), and the
 nzeus-pcsx4all tree (`PCSX4ALL`). The hub and most cores are built with clang
-`-O2` for MIPS32r2; Gwenesis with GCC 12 `-O3 -march=74kc` and the profile in
-`cores/gwenesis/pgo/` (PGO, taken while playing on the console).
+`-O2` for MIPS32r2. Gwenesis and Snes9x 2005 use GCC 12 with `-O3`,
+`-march=74kc`, `-mtune=74kc` and profiles collected on the console, in
+`cores/gwenesis/pgo.tar.gz` and `cores/snes9x2005/pgo.tar.gz` respectively.
 `PS1_MAKE_ARGS` go to nzeus-pcsx's Makefile (for example the GCC build:
 `TOOLCHAIN=gcc GCC_SUFFIX=-12`); `PS1_BIN` takes an already built program.
 

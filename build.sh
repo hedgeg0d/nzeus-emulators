@@ -14,7 +14,7 @@
 #
 # Needs clang + lld, GNU strip for mipsel, a Debian 12 mipsel sysroot (SYSROOT),
 # git and the network (the cores' sources), python3, and GCC 12 for mipsel
-# (GCC_CROSS, default mipsel-linux-gnu-gcc-12: Gwenesis, with its profile).
+# (GCC_CROSS, default mipsel-linux-gnu-gcc-12: Gwenesis and Snes9x 2005).
 # nzeus-pcsx is built by its own Makefile: PS1_MAKE_ARGS are passed to it
 # (default: its own default build), PS1_BIN takes an already built program.
 set -euo pipefail
@@ -68,12 +68,12 @@ grep -v '^#' "$HERE/cores/cores.txt" | while IFS='|' read -r name title system f
         # Gwenesis is not a libretro core by itself: cores/gwenesis/ wraps it. Its
         # VDP picks the RGB565 line output with the Game & Watch macro; the two
         # conditions are replaced by "#if 1" in a copy of that file. Built with
-        # GCC 12 for the 74Kc, -O3 and the profile in cores/gwenesis/pgo (taken
+        # GCC 12 for the 74Kc, -O3 and the profile in cores/gwenesis/pgo.tar.gz (taken
         # while playing on the console): GCC finds each object's profile under
         # the profile folder + the object's own path.
         g=$s/src; o=$WORK/gwenesis-obj; prof=$WORK/gwenesis-pgo
         rm -rf "$o" "$prof"; mkdir -p "$o" "$prof$o"
-        cp "$HERE"/cores/gwenesis/pgo/*.gcda "$prof$o/"
+        tar -xzf "$HERE/cores/gwenesis/pgo.tar.gz" -C "$prof$o/"
         for n in 1030 1086; do sed -n "${n}p" "$g/vdp/gwenesis_vdp_gfx.c" | grep -q GNW_TARGET_MARIO || { echo "gwenesis changed: line $n"; exit 1; }; done
         sed '1030s/.*/#if 1/;1086s/.*/#if 1/' "$g/vdp/gwenesis_vdp_gfx.c" > "$o/gwenesis_vdp_gfx_rgb565.c"
         for c in "$g"/bus/*.c "$g"/io/*.c "$g"/savestate/*.c "$g"/sound/*.c "$g"/vdp/gwenesis_vdp_mem.c "$g"/cpus/M68K/m68kcpu.c \
@@ -84,6 +84,27 @@ grep -v '^#' "$HERE/cores/cores.txt" | while IFS='|' read -r name title system f
                 -c "$c" -o "$o/$(basename "${c%.c}").o"
         done
         "$GCC_CROSS" --sysroot="$SYSROOT" -B"$GCC/" -shared -Wl,-z,execstack -Wl,--gc-sections "$o"/*.o -lm -o "$d/$lib"
+    elif test "$name" = retro-snes9x2005; then
+        # The profile was collected on the console with Aladdin, Donkey Kong
+        # Country 3 and Super Mario RPG. GCC encodes the absolute object path
+        # in profile filenames, so reconstruct it for this build's source tree.
+        prof=$WORK/snes9x2005-pgo; profile_files=$WORK/snes9x2005-profile-files
+        rm -rf "$prof" "$profile_files"; mkdir -p "$prof" "$profile_files"
+        tar -xzf "$HERE/cores/snes9x2005/pgo.tar.gz" -C "$profile_files"
+        source_dir=$(cd "$s" && pwd -P)
+        prefix=$(printf '%s' "$source_dir" | tr / '#')
+        while IFS= read -r -d '' profile; do
+            rel=${profile#"$profile_files/"}
+            encoded=$(printf '%s' "$rel" | tr / '#')
+            cp "$profile" "$prof/$prefix#$encoded"
+        done < <(find "$profile_files" -name '*.gcda' -print0)
+        # Put these flags after the upstream Makefile's -O2.
+        cc_snes=$WORK/cc-snes9x2005
+        printf '#!/bin/sh\nexec %q --sysroot=%q "$@" -O3 -march=74kc -mtune=74kc -mno-dsp -mno-dspr2 -mfp32 -fPIC -fprofile-use=%q -fprofile-correction -Werror=missing-profile -Werror=coverage-mismatch\n' \
+            "$GCC_CROSS" "$SYSROOT" "$prof" > "$cc_snes"
+        chmod +x "$cc_snes"
+        make -s -C "$s" -j"$(nproc)" $args CC="$cc_snes" > "$WORK/$name.log" 2>&1 || { tail -20 "$WORK/$name.log"; exit 1; }
+        cp "$s/$lib" "$d/"
     else
         # shellcheck disable=SC2086
         make -s -C "$s" -j"$(nproc)" $args CC="$CC_WRAP" CXX="$CXX_WRAP" > "$WORK/$name.log" 2>&1 || { tail -20 "$WORK/$name.log"; exit 1; }

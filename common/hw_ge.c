@@ -68,7 +68,7 @@ static uint32_t fb_phys, src_off, band_off, ovl_off, q_off, q_end, gate_saved;
  * and then copied onto the screen at once: the screen is not in step with the
  * engine, and would otherwise sometimes show those rows without the overlay. */
 #define BANDS 2
-#define BAND_MAX 80			/* rows */
+#define BAND_MAX 64			/* rows; 64 leaves >= 384 KiB in ge_room for 368x480 PS1 frames */
 #define BAND_BYTES (SCR_W * BAND_MAX * 2)
 static int busy;
 static unsigned src_fmt = FMT_RGB565;	/* of the picture at hw_ge_src() */

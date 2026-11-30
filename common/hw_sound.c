@@ -3,7 +3,8 @@
  *
  * Taken from NZEUS Deck's apps/nzeus-gui/hw_modern.c (GPL-3.0, the same
  * license as this project), only the parts the players use, plus
- * hw_pcm_fill() for the cores' frameskip. */
+ * hw_pcm_fill() for the cores' frameskip, and the copy for Bluetooth headphones
+ * (btcopy.c), as in the Deck. */
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -12,6 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sound/asound.h>
+#include "btcopy.h"
 #include "hw.h"
 
 /* ---- Sound: the ALSA card "R36S" ----
@@ -152,9 +154,13 @@ size_t hw_pcm_write(const int16_t *frames, size_t count)
     if (pcm_fd < 0) {
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
-        if (ts.tv_sec < pcm_retry_at) return count;
+        if (ts.tv_sec < pcm_retry_at) { btcopy_send(frames, count, pcm_rate); return count; }
         pcm_fd = pcm_open();
-        if (pcm_fd < 0) { pcm_retry_at = ts.tv_sec + 2; return count; }
+        if (pcm_fd < 0) {
+            pcm_retry_at = ts.tv_sec + 2;
+            btcopy_send(frames, count, pcm_rate);                  /* (Bluetooth headphones still get it) */
+            return count;
+        }
     }
     while (taken < count) {
         memset(&x, 0, sizeof x);
@@ -169,6 +175,7 @@ size_t hw_pcm_write(const int16_t *frames, size_t count)
         if ((errno != EPIPE && errno != ESTRPIPE && errno != EBADFD) || recoveries++ >= 2) break;
         if (ioctl(pcm_fd, SNDRV_PCM_IOCTL_PREPARE) < 0) break;
     }
+    btcopy_send(frames, taken, pcm_rate);                          /* the same sound to Bluetooth headphones (btcopy.c) */
     return taken;
 }
 

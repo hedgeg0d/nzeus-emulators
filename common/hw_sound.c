@@ -44,7 +44,14 @@ static int ctl_volume(int set, int value)
 
 int hw_set_volume(int percent)
 {
+    FILE *f;
     percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    /* The Bluetooth service uses the same volume curve as the sound card. */
+    f = fopen("/tmp/nzeus-bt-audio.volume", "w");
+    if (f) {
+        fprintf(f, "%d\n", percent);
+        fclose(f);
+    }
     return ctl_volume(1, (percent * percent * 255 + 5000) / 10000) < 0 ? -1 : 0;
 }
 

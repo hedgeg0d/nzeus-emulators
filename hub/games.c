@@ -917,7 +917,7 @@ static void run_help(void)
 	gameui_text(buf, 38, 214, "SELECT + START: return to the list", &gamefont_16, t->text);
 	gameui_text(buf, 38, 248, "YOUR FILES", &gamefont_16, t->accent);
 	gameui_text(buf, 38, 274, "SD: nzeus/games/roms/SYSTEM", &gamefont_16, t->text);
-	gameui_text(buf, 54, 298, "psx, megadrive, nes, snes, gb, gbc,", &gamefont_16, t->muted);
+	gameui_text(buf, 54, 298, "psx, megadrive, nes, snes, gb, gbc, gba,", &gamefont_16, t->muted);
 	gameui_text(buf, 54, 320, "mastersystem, gamegear, sg1000", &gamefont_16, t->muted);
 	gameui_text(buf, 38, 348, "SD: nzeus/games/bios  (optional)", &gamefont_16, t->text);
 	gameui_text(buf, 38, 374, "Console: nzeus/games/saves/SYSTEM", &gamefont_16, t->text);

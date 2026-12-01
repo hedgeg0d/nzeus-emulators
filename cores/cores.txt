@@ -2,6 +2,7 @@
 # from the pinned upstream commit. Fields split by "|":
 # name|title|system|files|source repository|commit|make arguments|library|license file|license|summary
 retro-gambatte|Gambatte|gb|.gb .gbc|https://github.com/libretro/gambatte-libretro|138bcbbf311300a271896bf93a76370c72cab339|platform=unix|gambatte_libretro.so|COPYING|GPL-2.0|Game Boy and Game Boy Color for Retro Games (Gambatte)
+retro-gpsp|gpSP|gba|.gba|https://github.com/libretro/gpsp|5819380c2ffb0900219d700a382ee68c464ebb99|platform=unix CPU_ARCH=mips HAVE_DYNAREC=1 MMAP_JIT_CACHE=0|gpsp_libretro.so|COPYING|GPL-2.0|Game Boy Advance for Retro Games (gpSP)
 retro-fceumm|FCEUmm|nes|.nes .unf .unif|https://github.com/libretro/libretro-fceumm|fb919fb6fa881aaa6279b765d480220579e5c606|-f Makefile.libretro platform=unix|fceumm_libretro.so|Copying|GPL-2.0|NES for Retro Games (FCEUmm)
 retro-snes9x2005|Snes9x 2005|snes|.sfc .smc|https://github.com/libretro/snes9x2005|a79dfe9047e7fec58808aefe48ad2bf499c7af11|platform=unix|snes9x2005_libretro.so|copyright|Snes9x (non-commercial)|SNES for Retro Games (Snes9x 2005)
 retro-genesis-plus-gx|Genesis Plus GX|megadrive|.md .gen .smd .sms .gg .sg|https://github.com/libretro/Genesis-Plus-GX|51348f65738b0c75f4b8b4488fbc67645e3769af|-f Makefile.libretro platform=unix|genesis_plus_gx_libretro.so|LICENSE.txt|Genesis Plus GX (non-commercial)|Mega Drive, Master System, Game Gear and SG-1000 (Genesis Plus GX)

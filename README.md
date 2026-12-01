@@ -14,10 +14,11 @@ on its own.
 | `nzeus-emulators` | hub | the Games app: the **Retro Games** Home tile, one list of the user's games, its settings (Settings > Games > Games app settings), and the libretro player built in |
 | `nzeus-pcsx` | player | PlayStation: [nzeus-pcsx4all](https://github.com/hedgeg0d/nzeus-pcsx4all) (PCSX4ALL with its MIPS recompiler) |
 | `retro-gambatte` | core | Game Boy, Game Boy Color |
+| `retro-gpsp` | core | Game Boy Advance (gpSP, MIPS32 dynarec) |
 | `retro-fceumm` | core | NES |
 | `retro-snes9x2005` | core | SNES |
 | `retro-gwenesis` | core | Mega Drive (the fast one, NTSC) |
-| `retro-genesis-plus-gx` | core | Mega Drive, Master System, Game Gear |
+| `retro-genesis-plus-gx` | core | Mega Drive, Master System, Game Gear, SG-1000 |
 
 The hub's row in `nzeus-apps.tsv` names the others as its *parts*, so its
 store page offers them. No game or BIOS file is ever shipped.
@@ -29,7 +30,7 @@ hard-codes them.
 
 | | Folder | Passed as |
 |---|---|---|
-| the games | `/sdcard/nzeus/games/roms/SYSTEM/` (psx, megadrive, nes, snes, gb; Game Boy Color games go to gb) | `NZ_GAMES_ROMS` |
+| the games | `/sdcard/nzeus/games/roms/SYSTEM/` (psx, megadrive, nes, snes, gb, gbc, gba, mastersystem, gamegear, sg1000) | `NZ_GAMES_ROMS` |
 | BIOS files | `/sdcard/nzeus/games/bios/` | `NZ_GAMES_BIOS` |
 | saves, states, per-game settings | `/data/nzeus/deck/nzeus/games/saves/SYSTEM/` | `NZ_GAMES_SAVES`, `HOME` |
 | cores | `/data/nzeus/deck/nzeus/games/cores/NAME/` | `NZ_GAMES_CORES` |
@@ -102,7 +103,7 @@ All code in this repository is GPL-3.0 (`LICENSE`), except:
 - the emulator cores. They are not part of this repository: `build.sh` downloads
   each one at a pinned commit and packs it separately, and each keeps its own
   licence, shipped in its package. Snes9x 2005 and Genesis Plus GX are
-  non-commercial, Gwenesis is AGPL-3.0, Gambatte and FCEUmm are GPL-2.0. The hub
+  non-commercial, Gwenesis is AGPL-3.0, and Gambatte, FCEUmm and gpSP are GPL-2.0. The hub
   loads a core at run time through the libretro API and does not link it in.
 
 ### Additional permission under GNU GPL version 3 section 7

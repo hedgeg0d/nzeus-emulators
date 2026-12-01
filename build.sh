@@ -20,6 +20,7 @@
 set -euo pipefail
 OUT=${1:?usage: build.sh OUT TAG}
 TAG=${2:?usage: build.sh OUT TAG}
+VERSION=${TAG#v}
 HERE=$(cd "$(dirname "$0")" && pwd)
 SYSROOT=${SYSROOT:-$HOME/.cache/nzeus-research/sysroot-bookworm-mipsel}
 PCSX4ALL=${PCSX4ALL:-$HOME/Projects/nzeus-pcsx4all}
@@ -44,6 +45,7 @@ clang $TARGET -mdsp -mdspr2 -O2 -Wall -Wextra -I"$HERE/common" "$HERE"/hub/*.c "
     -o "$H/nzeus-emulators" -ldl -Wl,-z,execstack
 finish "$H/nzeus-emulators"
 cp "$HERE/hub/nzeus-app.txt" "$HERE/hub/README.txt" "$H/"
+sed -i "s/^version=.*/version=$VERSION/" "$H/nzeus-app.txt"
 cp "$HERE/LICENSE" "$H/LICENSE.txt"
 cp "$HERE/licenses/Montserrat-OFL-1.1.txt" "$HERE/licenses/libretro-h-MIT.txt" "$H/"
 
@@ -112,8 +114,8 @@ grep -v '^#' "$HERE/cores/cores.txt" | while IFS='|' read -r name title system f
     fi
     finish "$d/$lib"
     cp "$s/$lic" "$d/LICENSE.txt"
-    printf 'name=%s\nversion=1.0\ntitle=%s\ntype=core\nfiles=%s\nsystem=%s\nlicense=LICENSE.txt\n' \
-        "$name" "$title" "$files" "$system" > "$d/nzeus-app.txt"
+    printf 'name=%s\nversion=%s\ntitle=%s\ntype=core\nfiles=%s\nsystem=%s\nlicense=LICENSE.txt\n' \
+        "$name" "$VERSION" "$title" "$files" "$system" > "$d/nzeus-app.txt"
     cat "$HERE/cores/platforms/$name.txt" >> "$d/nzeus-app.txt"
     sed -e "s|@TITLE@|$title|g" -e "s|@SYSTEM@|$system|g" -e "s|@FILES@|$files|g" -e "s|@REPO@|$repo|g" \
         -e "s|@COMMIT@|$(git -C "$s" rev-parse HEAD)|g" -e "s|@LICENSE@|$licname|g" "$HERE/cores/README.txt.in" > "$d/README.txt"
@@ -133,6 +135,7 @@ else
 fi
 "${CROSS_STRIP:-mipsel-linux-gnu-strip}" --strip-unneeded "$P/nzeus-pcsx"   # (GNU strip: llvm-strip refuses this static GCC program)
 cp "$HERE/players/nzeus-pcsx/nzeus-app.txt" "$HERE/players/nzeus-pcsx/README.txt" "$P/"
+sed -i "s/^version=.*/version=$VERSION/" "$P/nzeus-app.txt"
 cp "$PCSX4ALL/gpl.txt" "$P/gpl.txt"
 python3 "$HERE/tools/make_release.py" "$P" "$OUT" "$URL" "GPL-3.0" "PlayStation for Retro Games (PCSX4ALL)"
 

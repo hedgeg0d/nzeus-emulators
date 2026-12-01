@@ -4,8 +4,10 @@ The home of your own console games: one list of the games on the SD card,
 started with the right emulator, full screen.
 
   A          play the game
+  X          toggle favorite (favorites appear first)
+  L1 / R1    switch platform tab
   SELECT     help
-  START      settings (GE scaling, FPS counter, which emulator for a system)
+  START      settings (GE scaling, Show FPS, FPS counter, which emulator for a system)
   B          back to the Deck
   In a game: hold SELECT 2 s for its menu (save states, FPS, GE, volume),
              SELECT + START leaves it.
@@ -14,7 +16,7 @@ The emulators are App Store packages of their own (this app's parts):
 nzeus-pcsx (PlayStation) and the retro-* cores. Install the ones you need.
 
 Games go to the SD card, nzeus/games/roms/SYSTEM (psx, megadrive, nes, snes,
-gb, gbc, mastersystem, gamegear, sg1000). Existing Game Boy Color files
+gb, gbc, gba, mastersystem, gamegear, sg1000). Existing Game Boy Color files
 in gb and Master System / Game Gear / SG-1000 files in megadrive remain usable;
 their saves stay in their original folders. One folder level down is fine.
 Optional BIOS files go to nzeus/games/bios. Saves are kept on the console in

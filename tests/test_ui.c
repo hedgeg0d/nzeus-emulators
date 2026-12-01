@@ -139,7 +139,7 @@ int main(int argc, char **argv)
 	      "no-emulators line fits within W - 48");
 	check(gameui_text_width("nzeus/games/roms/SYSTEM (the Files app, or a USB stick)", &gamefont_16) <= W - 48,
 	      "no-games copy hint fits within W - 48");
-	check(gameui_text_width("psx, megadrive, nes, snes, gb, gbc,", &gamefont_16) <= W - 92,
+	check(gameui_text_width("psx, megadrive, nes, snes, gb, gbc, gba,", &gamefont_16) <= W - 92,
 	      "help folder list line 1 fits inside card");
 	check(gameui_text_width("mastersystem, gamegear, sg1000", &gamefont_16) <= W - 92,
 	      "help folder list line 2 fits inside card");

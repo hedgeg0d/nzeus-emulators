@@ -386,6 +386,7 @@ static void find_games(void)
 }
 
 /* ---------------------------------------------------------------- screen and buttons */
+#ifndef NZ_UI_TEST
 static int fb_fd = -1;
 static uint16_t *fb, *buf;			/* the screen; the picture is drawn in buf first */
 static size_t fb_size;
@@ -499,6 +500,14 @@ static int next_key(int timeout_ms)
 		if (poll(p, (nfds_t)nin, timeout_ms) == 0) return -1;
 	}
 }
+#else
+static uint16_t *buf;
+static int open_screen(void);
+static void close_screen(void);
+static void open_buttons(void);
+static void swallow_held(void);
+static int next_key(int timeout_ms);
+#endif
 
 
 static void volume_key(int c, char *msg, size_t n)
@@ -576,7 +585,11 @@ static void fill(uint32_t rgb)
 	for (i = 0; i < W * H; i++) buf[i] = c;
 }
 
+#ifndef NZ_UI_TEST
 static void show(void) { memcpy(fb, buf, (size_t)W * H * 2); }
+#else
+static void show(void);
+#endif
 
 /* the text cut to fit WIDTH pixels ("..." at the end) */
 static void fit(char *s, const GameFont *f, int width)
@@ -642,16 +655,20 @@ static void draw_list(int sel, int top, const char *title, const char *msg, unsi
 
 		gameui_text(buf, 24, ly, nemus ? "No games yet" : "No emulators installed yet", &gamefont_22, t->text);
 		ly += 40;
-		snprintf(line, sizeof line, nemus ? "Copy your own games to the SD card:" : "Install emulators from the App Store,");
-		gameui_text(buf, 24, ly, line, &gamefont_16, t->muted);
-		ly += 26;
-		snprintf(line, sizeof line, nemus ? "nzeus/games/roms/SYSTEM (USB cable or Files)" : "Games shelf (they are this app's parts).");
-		gameui_text(buf, 24, ly, line, &gamefont_16, t->muted);
-		ly += 26;
-		for (i = 0; i < nemus; i++, ly += 22) {
-			snprintf(line, sizeof line, "%s:  roms/%s  (%s)", emus[i].title, emus[i].system, emus[i].files);
+		if (!nemus) {
+			snprintf(line, sizeof line, "Add emulators in the App Store (Retro Games page, Install all)");
 			fit(line, &gamefont_16, W - 48);
-			gameui_text(buf, 40, ly, line, &gamefont_16, t->muted);
+			gameui_text(buf, 24, ly, line, &gamefont_16, t->muted);
+		} else {
+			gameui_text(buf, 24, ly, "Copy your own games to the SD card:", &gamefont_16, t->muted);
+			ly += 26;
+			gameui_text(buf, 24, ly, "nzeus/games/roms/SYSTEM (the Files app, or a USB stick)", &gamefont_16, t->muted);
+			ly += 26;
+			for (i = 0; i < nemus && ly + 22 <= H - HINT_H - (missing[0] ? 24 : 4); i++, ly += 22) {
+				snprintf(line, sizeof line, "%s:  roms/%s  (%s)", emus[i].title, emus[i].system, emus[i].files);
+				fit(line, &gamefont_16, W - 48);
+				gameui_text(buf, 40, ly, line, &gamefont_16, t->muted);
+			}
 		}
 	}
 	if (missing[0]) {			/* games there, no emulator for them */
@@ -739,8 +756,10 @@ static void run_help(void)
 	gameui_text(buf, 38, 214, "SELECT + START: return to the list", &gamefont_16, t->text);
 	gameui_text(buf, 38, 248, "YOUR FILES", &gamefont_16, t->accent);
 	gameui_text(buf, 38, 274, "SD: nzeus/games/roms/SYSTEM", &gamefont_16, t->text);
-	gameui_text(buf, 38, 300, "SD: nzeus/games/bios  (optional)", &gamefont_16, t->text);
-	gameui_text(buf, 38, 326, "Console: nzeus/games/saves/SYSTEM", &gamefont_16, t->text);
+	gameui_text(buf, 54, 298, "psx, megadrive, nes, snes, gb, gbc,", &gamefont_16, t->muted);
+	gameui_text(buf, 54, 320, "mastersystem, gamegear, sg1000", &gamefont_16, t->muted);
+	gameui_text(buf, 38, 348, "SD: nzeus/games/bios  (optional)", &gamefont_16, t->text);
+	gameui_text(buf, 38, 374, "Console: nzeus/games/saves/SYSTEM", &gamefont_16, t->text);
 	show();
 	for (;;) {
 		int c = next_key(-1);
@@ -793,6 +812,7 @@ static void run_list(const char *title)
 	}
 }
 
+#ifndef NZ_UI_TEST
 int main(int argc, char **argv)
 {
 	char title[48], manifest[600], *slash;
@@ -845,3 +865,4 @@ int main(int argc, char **argv)
 	close_screen();
 	return 0;
 }
+#endif

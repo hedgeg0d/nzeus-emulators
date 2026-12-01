@@ -135,6 +135,15 @@ class Hub(unittest.TestCase):
         self.rom("psx/Game.cue")
         self.assertEqual(self.listing(), ["MISSING PlayStation"])
 
+    def test_ui_screens(self):
+        ui = BUILD / "test_ui"
+        sources = [str(p) for p in sorted((REPO / "common").glob("*.c"))]
+        subprocess.run(["cc", "-O1", "-Wall", "-Wextra", "-Wno-unused-function", "-Wno-unused-variable",
+                        "-I" + str(REPO / "common"), str(REPO / "tests" / "test_ui.c"), *sources,
+                        "-o", str(ui), "-ldl"], check=True)
+        r = subprocess.run([str(ui)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
 
 def release(src, out, *extra):
     return subprocess.run([sys.executable, str(REPO / "tools" / "make_release.py"), str(src), str(out),

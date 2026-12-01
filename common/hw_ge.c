@@ -29,6 +29,7 @@
 #include <linux/fb.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/cachectl.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <time.h>
@@ -59,6 +60,8 @@ static uint32_t *drv_q;			/* its queue (uncached) */
 static size_t drv_q_size;
 static uint8_t *buf;			/* its picture buffer, mapped (hw_ge_buffer) */
 static uint32_t buf_phys;
+static size_t buf_size = HC16XX_GE_BUF_SIZE;
+static int buf_ext;		/* picture buffer given by hw_ge_use_buffer, not the driver's */
 static int ready;
 static uint16_t *fbm;
 static uint32_t fb_phys, src_off, band_off, ovl_off, q_off, q_end, gate_saved;
@@ -123,10 +126,31 @@ void *hw_ge_buffer(size_t before, size_t after)
 	return buf;
 }
 
+/* Use the caller's physically contiguous memory as the picture buffer (cached view + physical
+ * address), e.g. a VRAM the AVP also draws into. The GE reads it by physical address. */
+int hw_ge_use_buffer(void *va, uint32_t phys, size_t size)
+{
+	if (buf || !va || !phys || open_driver()) return -1;
+	buf = va;
+	buf_phys = phys;
+	buf_size = size;
+	buf_ext = 1;
+	return 0;
+}
+
+uint32_t hw_ge_buffer_phys(void)
+{
+	return buf ? buf_phys : 0;
+}
+
 void hw_ge_buffer_sync(size_t offset, size_t size)
 {
 	struct hc16xx_ge_sync s = { (uint32_t)offset, (uint32_t)size };
 
+	if (buf_ext) {			/* our own memory: write the lines back ourselves */
+		if (size) cacheflush((uint8_t *)buf + offset, size, DCACHE);
+		return;
+	}
 	if (buf && ioctl(drv, HC16XX_GE_SYNC, &s)) fprintf(stderr, "GE sync: %s\n", strerror(errno));
 }
 
@@ -141,7 +165,7 @@ int hw_ge_copy_from_buffer(size_t offset, unsigned w, unsigned h, unsigned pitch
 	uint32_t d = fb_phys + src_off, s = buf_phys + (uint32_t)offset;
 
 	if (!ready || drv < 0 || !buf || !w || !h || w > 0xfff || h > 0xfff || pitch > 0xfff ||
-	    offset + ((size_t)(h - 1) * pitch + w) * 2 > HC16XX_GE_BUF_SIZE || (size_t)w * h * 2 > band_off - src_off)
+	    offset + ((size_t)(h - 1) * pitch + w) * 2 > buf_size || (size_t)w * h * 2 > band_off - src_off)
 		return -1;
 	{
 		const uint32_t cmd[] = {

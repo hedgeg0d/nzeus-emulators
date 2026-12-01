@@ -33,6 +33,9 @@ void hw_ge_src_bgr555(int on);
 void *hw_ge_buffer(size_t before, size_t after);
 /* write [offset, offset + size) of it back from the CPU caches: before the GE reads it */
 void hw_ge_buffer_sync(size_t offset, size_t size);
+/* Physical address of the picture buffer (0 before hw_ge_buffer): for the AVP drawing split */
+uint32_t hw_ge_buffer_phys(void);
+int hw_ge_use_buffer(void *va, uint32_t phys, size_t size);	/* 0 = ok */
 /* the GE copies w x h PS1 pixels (BGR555, pitch in pixels) from the buffer at
  * offset into hw_ge_src() as RGB565, and this waits for it: a still picture,
  * for a stretch with hw_ge_src_bgr555(0). 0 = done */

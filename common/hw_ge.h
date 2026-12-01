@@ -44,6 +44,7 @@ int hw_ge_copy_from_buffer_async(size_t offset, unsigned w, unsigned h, unsigned
 
 /* wait until the GE has finished the last picture (it reads the source) */
 void hw_ge_wait(void);
+int hw_ge_idle(void);	/* the last kick finished (no wait); 0 also when it cannot tell */
 
 /* stretch the w x h RGB565 picture at hw_ge_src() (pitch: pixels per row)
  * into the screen rectangle (dx, dy, dw, dh). Returns at once. */

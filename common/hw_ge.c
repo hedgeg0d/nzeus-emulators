@@ -273,6 +273,26 @@ void hw_ge_wait(void)
 	busy = 0;
 }
 
+/* The last kick finished? No waiting, no system call: with the driver the registers are read
+ * through a read-only /dev/mem view (0 when that view is not there: then only hw_ge_wait tells). */
+int hw_ge_idle(void)
+{
+	static volatile uint32_t *rg;
+	static int tried;
+
+	if (!ready || !busy) return 1;
+	if (!rg && drv < 0) rg = ge;
+	if (!rg && !tried) {
+		int mem = open("/dev/mem", O_RDONLY | O_SYNC | O_CLOEXEC);
+		void *g = mem < 0 ? MAP_FAILED : mmap(NULL, 0x1000, PROT_READ, MAP_SHARED, mem, GE_PHYS);
+		tried = 1;
+		if (mem >= 0) close(mem);
+		if (g != MAP_FAILED) rg = g;
+	}
+	if (!rg) return 0;
+	return !(RD(rg, GE_STATUS) & 0x80000000u) && RD(rg, GE_Q_PTR) == RD(rg, GE_Q_END) + 4;
+}
+
 void hw_ge_close(void)
 {
 	if (!ready) return;

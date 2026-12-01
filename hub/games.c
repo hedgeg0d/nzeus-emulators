@@ -57,8 +57,8 @@ static const char *env_or(const char *name, const char *dflt)
 	return v && *v ? v : dflt;
 }
 
-/* the settings: "ge 1", "fps_emu 0", "emu.SYSTEM NAME" lines in HOME/nzeus-emulators.cfg */
-static int cfg_ge = 1, cfg_fps_emu;
+/* the settings: "ge 1", "show_fps 0", "fps_emu 0", "emu.SYSTEM NAME" lines in HOME/nzeus-emulators.cfg */
+static int cfg_ge = 1, cfg_show_fps, cfg_fps_emu;
 static char cfg_emu[16][2][48];			/* SYSTEM, NAME */
 static int cfg_nemu;
 
@@ -74,6 +74,7 @@ static void cfg_load(void)
 	while (fgets(line, sizeof line, f))
 		if (sscanf(line, "%63s %63s", key, val) == 2) {
 			if (!strcmp(key, "ge")) cfg_ge = atoi(val) != 0;
+			else if (!strcmp(key, "show_fps")) cfg_show_fps = atoi(val) != 0;
 			else if (!strcmp(key, "fps_emu")) cfg_fps_emu = atoi(val) != 0;
 			else if (!strncmp(key, "emu.", 4) && cfg_nemu < 16) {
 				snprintf(cfg_emu[cfg_nemu][0], 48, "%.47s", key + 4);
@@ -92,7 +93,7 @@ static void cfg_save(void)
 	cfg_path(path, sizeof path);
 	snprintf(tmp, sizeof tmp, "%s.tmp", path);
 	if (!(f = fopen(tmp, "w"))) return;
-	fprintf(f, "ge %d\nfps_emu %d\n", cfg_ge, cfg_fps_emu);
+	fprintf(f, "ge %d\nshow_fps %d\nfps_emu %d\n", cfg_ge, cfg_show_fps, cfg_fps_emu);
 	for (i = 0; i < cfg_nemu; i++) fprintf(f, "emu.%s %s\n", cfg_emu[i][0], cfg_emu[i][1]);
 	ok = fflush(f) == 0 && fsync(fileno(f)) == 0;
 	if (fclose(f) != 0) ok = 0;
@@ -650,6 +651,7 @@ static int run_game(int g, char *msg, size_t n)
 	mkdir(saves, 0755);
 	mkdir(save_dir, 0755);
 	setenv("NZ_GE", cfg_ge ? "1" : "0", 1);
+	setenv("NZ_SHOW_FPS", cfg_show_fps ? "1" : "0", 1);
 	setenv("NZ_FPS", cfg_fps_emu ? "emu" : "nzeus", 1);
 	close_screen();
 	pid = fork();
@@ -838,7 +840,7 @@ static void draw_list(int sel, int top, const char *title, const char *msg, unsi
 /* ---------------------------------------------------------------- the settings */
 static void run_settings(void)
 {
-	enum { MAX_ROWS = 2 + 8 + 1 };
+	enum { MAX_ROWS = 3 + 8 + 1 };
 	char sys[8][16], vals[MAX_ROWS][48], labels[MAX_ROWS][64], hint[64];
 	GameMenuItem it[MAX_ROWS];
 	int nsys = 0, sel = 0, i, j, open = 1;
@@ -854,8 +856,10 @@ static void run_settings(void)
 
 		snprintf(vals[0], 48, "%s", cfg_ge ? "on" : "off");
 		it[n++] = (GameMenuItem){ "GE scaling (all games)", vals[0] };
-		snprintf(vals[1], 48, "%s", cfg_fps_emu ? "emulator" : "NZEUS");
-		it[n++] = (GameMenuItem){ "FPS counter", vals[1] };
+		snprintf(vals[1], 48, "%s", cfg_show_fps ? "on" : "off");
+		it[n++] = (GameMenuItem){ "Show FPS (all games)", vals[1] };
+		snprintf(vals[2], 48, "%s", cfg_fps_emu ? "emulator" : "NZEUS");
+		it[n++] = (GameMenuItem){ "FPS counter", vals[2] };
 		for (i = 0; i < nsys; i++) {
 			const char *chosen = cfg_emu_for(sys[i]);
 			int k = -1;
@@ -881,9 +885,10 @@ static void run_settings(void)
 		else if (c == key_back || c == KEY_ESC) open = 0;
 		if (!step) continue;
 		if (sel == 0) cfg_ge = !cfg_ge;
-		else if (sel == 1) cfg_fps_emu = !cfg_fps_emu;
-		else if (sel - 2 < nsys) {		/* the next emulator of that system */
-			const char *s = sys[sel - 2], *chosen = cfg_emu_for(s);
+		else if (sel == 1) cfg_show_fps = !cfg_show_fps;
+		else if (sel == 2) cfg_fps_emu = !cfg_fps_emu;
+		else if (sel - 3 < nsys) {		/* the next emulator of that system */
+			const char *s = sys[sel - 3], *chosen = cfg_emu_for(s);
 			int list[MAX_EMUS], m = 0, cur = 0;
 			for (j = 0; j < nemus; j++)
 				if (!strcmp(emus[j].system, s)) { if (!strcmp(emus[j].name, chosen) || (!chosen[0] && !strcmp(emus[j].name, "retro-gwenesis"))) cur = m; list[m++] = j; }

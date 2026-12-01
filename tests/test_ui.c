@@ -289,6 +289,21 @@ int main(int argc, char **argv)
 		unlink("/tmp/nzeus-favorites.txt");
 	}
 
+	/* 7. Settings: global Show FPS (all games) toggle persists */
+	reset_state();
+	unlink("/tmp/nzeus-emulators.cfg");
+	cfg_show_fps = 0;
+	{
+		int keys[] = { KEY_DOWN, KEY_RIGHT, KEY_LEFTALT };
+		set_keys(keys, 3);
+		run_settings();
+		check(cfg_show_fps == 1, "Show FPS (all games) toggled on in settings");
+		cfg_show_fps = 0;
+		cfg_load();
+		check(cfg_show_fps == 1, "cfg_load restores show_fps 1 from nzeus-emulators.cfg");
+		unlink("/tmp/nzeus-emulators.cfg");
+	}
+
 	free(buf);
 	printf("test_ui: %d failure(s)\n", failures);
 	return failures;

@@ -207,9 +207,9 @@ static void osd_expire(void)
  * was changed for this game; the rest follows the Deck's settings (NZ_GE) and -m. */
 static char cfg_path[540];
 static int cfg_ge = -1, cfg_fps = -1, cfg_pic = -1;	/* -1 = not set for this game */
-static int ge_default = 1;
+static int ge_default = 1, fps_default = 0;
 static int use_ge(void) { return hw_ge_ready() && (cfg_ge >= 0 ? cfg_ge : ge_default); }
-static int show_fps(void) { return cfg_fps > 0; }
+static int show_fps(void) { return cfg_fps >= 0 ? cfg_fps : fps_default; }
 
 static void cfg_load(void)
 {
@@ -954,7 +954,9 @@ int retro_main(int argc, char **argv)
 		state_prefix[0] = 0;
 	{
 		const char *env = getenv("NZ_GE");			/* the Deck's setting for all games */
+		const char *fps_env = getenv("NZ_SHOW_FPS");
 		ge_default = !env || atoi(env) != 0;
+		fps_default = fps_env && atoi(fps_env) != 0;
 	}
 	cfg_load();
 

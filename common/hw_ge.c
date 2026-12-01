@@ -160,7 +160,21 @@ static void kick_drv(const uint32_t *cmd, unsigned len);
  * hw_ge_src() as RGB565, and this waits for that. The emulator goes on
  * drawing into its video memory right away, and a stretch straight out of it
  * (about 4 ms for 512x240) would show half-drawn frames. */
+static int copy_from_buffer(size_t offset, unsigned w, unsigned h, unsigned pitch, int wait);
+
 int hw_ge_copy_from_buffer(size_t offset, unsigned w, unsigned h, unsigned pitch)
+{
+	return copy_from_buffer(offset, w, h, pitch, 1);
+}
+
+/* The same copy, started and not waited for: the caller must hw_ge_wait() before the buffer's
+ * pixels change and before hw_ge_src() is read (a stretch kicked after hw_ge_wait() is fine). */
+int hw_ge_copy_from_buffer_async(size_t offset, unsigned w, unsigned h, unsigned pitch)
+{
+	return copy_from_buffer(offset, w, h, pitch, 0);
+}
+
+static int copy_from_buffer(size_t offset, unsigned w, unsigned h, unsigned pitch, int wait)
 {
 	uint32_t d = fb_phys + src_off, s = buf_phys + (uint32_t)offset;
 
@@ -179,7 +193,7 @@ int hw_ge_copy_from_buffer(size_t offset, unsigned w, unsigned h, unsigned pitch
 		hw_ge_wait();				/* the last stretch may still read hw_ge_src() */
 		kick_drv(cmd, sizeof cmd / 4);
 	}
-	hw_ge_wait();
+	if (wait) hw_ge_wait();
 	return 0;
 }
 

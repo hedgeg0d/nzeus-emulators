@@ -40,6 +40,7 @@ int hw_ge_use_buffer(void *va, uint32_t phys, size_t size);	/* 0 = ok */
  * offset into hw_ge_src() as RGB565, and this waits for it: a still picture,
  * for a stretch with hw_ge_src_bgr555(0). 0 = done */
 int hw_ge_copy_from_buffer(size_t offset, unsigned w, unsigned h, unsigned pitch);
+int hw_ge_copy_from_buffer_async(size_t offset, unsigned w, unsigned h, unsigned pitch);
 
 /* wait until the GE has finished the last picture (it reads the source) */
 void hw_ge_wait(void);

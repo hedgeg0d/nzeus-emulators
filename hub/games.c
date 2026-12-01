@@ -299,10 +299,15 @@ static const char *system_name(const char *id)
 }
 
 /* ---------------------------------------------------------------- the games */
-typedef struct { char *path; char system[16], folder[16]; } Game;	/* path: ROMS/SYSTEM/... */
+typedef struct { char *path; char system[16], folder[16]; int fav; } Game;	/* path: ROMS/SYSTEM/... */
 static Game *games;
 static int ngames, cap;
 static char missing[200];			/* systems with files but no emulator */
+
+enum { TAB_ALL = 0, MAX_TABS = 16 };
+static char tab_sys[MAX_TABS][16];		/* "" or system id */
+static int ntabs = 1, cur_tab;
+static int *view, nview, view_cap;
 
 static const char *base(const char *p) { const char *s = strrchr(p, '/'); return s ? s + 1 : p; }
 
@@ -317,6 +322,7 @@ static void add_game(const char *path, const char *system, const char *folder)
 	if ((games[ngames].path = strdup(path))) {
 		snprintf(games[ngames].system, sizeof games[ngames].system, "%s", system);
 		snprintf(games[ngames].folder, sizeof games[ngames].folder, "%s", folder);
+		games[ngames].fav = 0;
 		ngames++;
 	}
 }
@@ -353,7 +359,93 @@ static int scan(const char *dir, const char *system, int depth)
 
 static int by_game_name(const void *a, const void *b)
 {
-	return strcasecmp(base(((const Game *)a)->path), base(((const Game *)b)->path));
+	const Game *ga = a, *gb = b;
+	if (ga->fav != gb->fav) return gb->fav - ga->fav;
+	return strcasecmp(base(ga->path), base(gb->path));
+}
+
+static const char *fav_key(const char *path)
+{
+	size_t rl = roms ? strlen(roms) : 0;
+	if (rl && !strncmp(path, roms, rl) && path[rl] == '/') return path + rl + 1;
+	return path;
+}
+
+static void fav_path(char *out, size_t n) { snprintf(out, n, "%s/nzeus-favorites.txt", env_or("HOME", ".")); }
+
+static void fav_load(void)
+{
+	char path[600], line[1024];
+	FILE *f;
+	int i;
+
+	for (i = 0; i < ngames; i++) games[i].fav = 0;
+	fav_path(path, sizeof path);
+	if (!(f = fopen(path, "r"))) return;
+	while (fgets(line, sizeof line, f)) {
+		line[strcspn(line, "\r\n")] = 0;
+		if (!line[0]) continue;
+		for (i = 0; i < ngames; i++)
+			if (!strcmp(fav_key(games[i].path), line) || !strcmp(games[i].path, line))
+				games[i].fav = 1;
+	}
+	fclose(f);
+}
+
+static void fav_save(void)
+{
+	char path[600], tmp[610];
+	FILE *f;
+	int i, ok;
+
+	fav_path(path, sizeof path);
+	snprintf(tmp, sizeof tmp, "%s.tmp", path);
+	if (!(f = fopen(tmp, "w"))) return;
+	for (i = 0; i < ngames; i++)
+		if (games[i].fav) fprintf(f, "%s\n", fav_key(games[i].path));
+	ok = fflush(f) == 0 && fsync(fileno(f)) == 0;
+	if (fclose(f) != 0) ok = 0;
+	if (!ok || rename(tmp, path) != 0) unlink(tmp);
+}
+
+static void rebuild_view(void)
+{
+	int i;
+
+	if (ngames > view_cap) {
+		int *v = realloc(view, (size_t)ngames * sizeof *v);
+		if (!v) return;
+		view = v;
+		view_cap = ngames;
+	}
+	nview = 0;
+	for (i = 0; i < ngames; i++) {
+		if (cur_tab == TAB_ALL || !strcmp(games[i].system, tab_sys[cur_tab]))
+			view[nview++] = i;
+	}
+}
+
+static void rebuild_tabs(void)
+{
+	static const char *const order[] = { "psx", "megadrive", "nes", "snes", "gb", "gbc", "gba", "mastersystem", "gamegear", "sg1000" };
+	int i, j;
+
+	ntabs = 1;
+	tab_sys[TAB_ALL][0] = 0;
+	for (unsigned k = 0; k < sizeof order / sizeof *order && ntabs < MAX_TABS; k++) {
+		for (i = 0; i < ngames; i++)
+			if (!strcmp(games[i].system, order[k])) {
+				snprintf(tab_sys[ntabs++], sizeof tab_sys[0], "%s", order[k]);
+				break;
+			}
+	}
+	for (i = 0; i < ngames && ntabs < MAX_TABS; i++) {
+		int seen = 0;
+		for (j = 1; j < ntabs; j++) seen |= !strcmp(tab_sys[j], games[i].system);
+		if (!seen) snprintf(tab_sys[ntabs++], sizeof tab_sys[0], "%s", games[i].system);
+	}
+	if (cur_tab >= ntabs) cur_tab = 0;
+	rebuild_view();
 }
 
 static void find_games(void)
@@ -382,7 +474,9 @@ static void find_games(void)
 		n++;
 	}
 	if (d) closedir(d);
+	fav_load();
 	qsort(games, ngames, sizeof *games, by_game_name);
+	rebuild_tabs();
 }
 
 /* ---------------------------------------------------------------- screen and buttons */
@@ -598,6 +692,41 @@ static void fit(char *s, const GameFont *f, int width)
 	while (l > 3 && gameui_text_width(s, f) > width) { s[--l] = 0; memcpy(s + l - 3, "...", 3); }
 }
 
+static void draw_hints(const char *const pairs[], int count)
+{
+	const GameTheme *t = gameui_theme();
+	int i, total = 0, x;
+	int pad_x = 6, label_gap = 6, item_gap = 12;
+	int cap_h = gamefont_16.line_height + 4;
+	int cap_y = H - HINT_H + (HINT_H - cap_h) / 2;
+	int text_y = H - HINT_H + (HINT_H - gamefont_16.line_height) / 2;
+
+	for (i = 0; i < count; i++) {
+		total += gameui_text_width(pairs[2 * i], &gamefont_16) + pad_x * 2 + label_gap +
+		         gameui_text_width(pairs[2 * i + 1], &gamefont_16);
+		if (i + 1 < count) total += item_gap;
+	}
+	if (total > W - 24) {
+		pad_x = 5; label_gap = 4; item_gap = 8;
+		total = 0;
+		for (i = 0; i < count; i++) {
+			total += gameui_text_width(pairs[2 * i], &gamefont_16) + pad_x * 2 + label_gap +
+			         gameui_text_width(pairs[2 * i + 1], &gamefont_16);
+			if (i + 1 < count) total += item_gap;
+		}
+	}
+	x = (W - total) / 2;
+	if (x < 8) x = 8;
+	for (i = 0; i < count; i++) {
+		int kw = gameui_text_width(pairs[2 * i], &gamefont_16) + pad_x * 2;
+		int lw = gameui_text_width(pairs[2 * i + 1], &gamefont_16);
+		gameui_round_rect(buf, x, cap_y, kw, cap_h, t->radius ? 4 : 0, t->surface_hi, 255);
+		gameui_text(buf, x + pad_x, text_y, pairs[2 * i], &gamefont_16, t->text);
+		gameui_text(buf, x + kw + label_gap, text_y, pairs[2 * i + 1], &gamefont_16, t->muted);
+		x += kw + label_gap + lw + item_gap;
+	}
+}
+
 static void bars(const char *title, const char *right, const char *hint)
 {
 	const GameTheme *t = gameui_theme();
@@ -608,32 +737,58 @@ static void bars(const char *title, const char *right, const char *hint)
 	if (right) gameui_text(buf, W - 16 - gameui_text_width(right, &gamefont_16),
 			       (BAR_H - gamefont_16.line_height) / 2, right, &gamefont_16, t->muted);
 	gameui_round_rect(buf, 0, H - HINT_H, W, HINT_H, 0, t->surface, 255);
-	snprintf(h, sizeof h, "%s", hint);
-	fit(h, &gamefont_16, W - 32);
-	gameui_text(buf, (W - gameui_text_width(h, &gamefont_16)) / 2, H - HINT_H + (HINT_H - gamefont_16.line_height) / 2,
-		    h, &gamefont_16, t->muted);
+	if (hint && hint[0]) {
+		snprintf(h, sizeof h, "%s", hint);
+		fit(h, &gamefont_16, W - 32);
+		gameui_text(buf, (W - gameui_text_width(h, &gamefont_16)) / 2,
+		            H - HINT_H + (HINT_H - gamefont_16.line_height) / 2,
+		            h, &gamefont_16, t->muted);
+	}
+}
+
+static const char *tab_label(void)
+{
+	if (cur_tab == TAB_ALL) return "All";
+	return system_name(tab_sys[cur_tab]);
 }
 
 static void draw_list(int sel, int top, const char *title, const char *msg, unsigned long elapsed)
 {
 	const GameTheme *t = gameui_theme();
-	char count[32], name[256], hint[96];
+	char count[32], name[256], bar_title[96], tag[48];
+	char accept_s[2] = { name_accept, 0 }, back_s[2] = { name_back, 0 };
 	int i, y = BAR_H + 4;
 
 	fill(t->bg);
-	snprintf(count, sizeof count, ngames ? "%d / %d" : "", sel + 1, ngames);
-	snprintf(hint, sizeof hint, "%c Play    SELECT Help    START Settings    %c Back", name_accept, name_back);
-	bars(title, count, msg[0] ? msg : hint);
-	for (i = top; i < ngames && i < top + ROWS; i++, y += ROW_H) {
-		const char *sys = system_name(games[i].system);
-		int sw = gameui_text_width(sys, &gamefont_16);
+	if (ngames) snprintf(bar_title, sizeof bar_title, "%s | %s", title, tab_label());
+	else snprintf(bar_title, sizeof bar_title, "%s", title);
+	snprintf(count, sizeof count, nview ? "%d / %d" : "", sel + 1, nview);
+	bars(bar_title, count, msg);
+	if (!msg[0]) {
+		if (ngames) {
+			const char *pairs[] = {
+				accept_s, "Play", back_s, "Back", "X", "Favorites",
+				"L1/R1", "Tab", "START", "Settings", "SELECT", "Help"
+			};
+			draw_hints(pairs, 6);
+		} else {
+			const char *pairs[] = {
+				accept_s, "Play", back_s, "Back", "START", "Settings", "SELECT", "Help"
+			};
+			draw_hints(pairs, 4);
+		}
+	}
+	for (i = top; i < nview && i < top + ROWS; i++, y += ROW_H) {
+		const Game *gm = &games[view[i]];
+		snprintf(tag, sizeof tag, gm->fav ? "* %s" : "%s", system_name(gm->system));
+		int sw = gameui_text_width(tag, &gamefont_16);
 		uint32_t fg = t->text, dim = t->muted;
 
 		if (i == sel) {
 			gameui_round_rect(buf, 8, y + 2, W - 16, ROW_H - 4, t->radius > 2 ? t->radius - 2 : t->radius, t->accent, 255);
 			fg = dim = t->on_accent;
 		}
-		snprintf(name, sizeof name, "%s", base(games[i].path));
+		snprintf(name, sizeof name, "%s", base(gm->path));
 		int width = W - 64 - sw, overflow = gameui_text_width(name, &gamefont_22) - width;
 		if (i == sel && overflow > 0) {
 			/* Pause at each end, then move in both directions at 35 px/s. */
@@ -647,7 +802,7 @@ static void draw_list(int sel, int top, const char *title, const char *msg, unsi
 			fit(name, &gamefont_22, width);
 			gameui_text(buf, 20, y + (ROW_H - gamefont_22.line_height) / 2, name, &gamefont_22, fg);
 		}
-		gameui_text(buf, W - 20 - sw, y + (ROW_H - gamefont_16.line_height) / 2, sys, &gamefont_16, dim);
+		gameui_text(buf, W - 20 - sw, y + (ROW_H - gamefont_16.line_height) / 2, tag, &gamefont_16, dim);
 	}
 	if (!ngames) {				/* where the games go, and what is missing */
 		char line[300];
@@ -742,15 +897,16 @@ static void run_settings(void)
 static void run_help(void)
 {
 	const GameTheme *t = gameui_theme();
-	char hint[48], controls[100];
+	char controls[100], back_s[2] = { name_back, 0 };
+	const char *pairs[] = { "SELECT", "or", back_s, "Back" };
 	fill(t->bg);
-	snprintf(hint, sizeof hint, "SELECT or %c  Back", name_back);
-	bars("Retro Games help", NULL, hint);
+	bars("Retro Games help", NULL, "");
+	draw_hints(pairs, 2);
 	gameui_round_rect(buf, 18, 58, W - 36, H - 108, t->radius, t->surface, 255);
 	gameui_text(buf, 38, 76, "CONTROLS", &gamefont_16, t->accent);
-	snprintf(controls, sizeof controls, "%c Play     START Settings     %c Back", name_accept, name_back);
+	snprintf(controls, sizeof controls, "%c Play    X Favorite    L1 / R1 Tab    %c Back", name_accept, name_back);
 	gameui_text(buf, 38, 102, controls, &gamefont_16, t->text);
-	gameui_text(buf, 38, 128, "UP / DOWN Choose     LEFT / RIGHT Page", &gamefont_16, t->text);
+	gameui_text(buf, 38, 128, "UP / DOWN Choose    LEFT / RIGHT Page    START Settings", &gamefont_16, t->text);
 	gameui_text(buf, 38, 162, "IN A GAME", &gamefont_16, t->accent);
 	gameui_text(buf, 38, 188, "Hold SELECT 2 seconds: game menu", &gamefont_16, t->text);
 	gameui_text(buf, 38, 214, "SELECT + START: return to the list", &gamefont_16, t->text);
@@ -782,22 +938,45 @@ static void run_list(const char *title)
 	unsigned long selected_at = now_ms();
 
 	for (;;) {
-		int c;
+		int c, tag_w = 0;
 
-		if (sel >= ngames) sel = ngames ? ngames - 1 : 0;
+		if (sel >= nview) sel = nview ? nview - 1 : 0;
 		if (sel < top) top = sel;
 		if (sel >= top + ROWS) top = sel - ROWS + 1;
 		draw_list(sel, top, title, msg, now_ms() - selected_at);
-		c = next_key(ngames && gameui_text_width(base(games[sel].path), &gamefont_22) >
-		             W - 64 - gameui_text_width(system_name(games[sel].system), &gamefont_16) ? 80 : -1);
+		if (nview) {
+			const Game *gm = &games[view[sel]];
+			char tag[48];
+			snprintf(tag, sizeof tag, gm->fav ? "* %s" : "%s", system_name(gm->system));
+			tag_w = gameui_text_width(tag, &gamefont_16);
+		}
+		c = next_key(nview && gameui_text_width(base(games[view[sel]].path), &gamefont_22) > W - 64 - tag_w ? 80 : -1);
 		if (c == -1) continue;
 		msg[0] = 0;
 		int old_sel = sel;
 		switch (c) {
-		case KEY_UP: if (ngames) sel = (sel + ngames - 1) % ngames; break;
-		case KEY_DOWN: if (ngames) sel = (sel + 1) % ngames; break;
-		case KEY_LEFT: case KEY_TAB: sel = sel > ROWS ? sel - ROWS : 0; break;	/* (LEFT or L1: a page up) */
-		case KEY_RIGHT: case KEY_BACKSPACE: sel = sel + ROWS < ngames ? sel + ROWS : (ngames ? ngames - 1 : 0); break;
+		case KEY_UP: if (nview) sel = (sel + nview - 1) % nview; break;
+		case KEY_DOWN: if (nview) sel = (sel + 1) % nview; break;
+		case KEY_LEFT: sel = sel > ROWS ? sel - ROWS : 0; break;
+		case KEY_RIGHT: sel = sel + ROWS < nview ? sel + ROWS : (nview ? nview - 1 : 0); break;
+		case KEY_TAB:
+			if (ngames && ntabs > 1) { cur_tab = (cur_tab + ntabs - 1) % ntabs; rebuild_view(); sel = 0; top = 0; }
+			break;
+		case KEY_BACKSPACE:
+			if (ngames && ntabs > 1) { cur_tab = (cur_tab + 1) % ntabs; rebuild_view(); sel = 0; top = 0; }
+			break;
+		case KEY_SPACE:
+			if (nview) {
+				int gi = view[sel];
+				const char *p = games[gi].path;
+				games[gi].fav = !games[gi].fav;
+				fav_save();
+				qsort(games, ngames, sizeof *games, by_game_name);
+				rebuild_view();
+				for (int i = 0; i < nview; i++)
+					if (games[view[i]].path == p) { sel = i; break; }
+			}
+			break;
 		case KEY_ENTER:
 			run_settings();
 			find_games();		/* (another emulator may now play them) */
@@ -806,9 +985,9 @@ static void run_list(const char *title)
 		case KEY_ESC: run_help(); break;
 		default:
 			if (c == key_back) return;
-			if (c == key_accept && ngames && run_game(sel, msg, sizeof msg)) return;	/* (the screen was lost) */
+			if (c == key_accept && nview && run_game(view[sel], msg, sizeof msg)) return;	/* (the screen was lost) */
 		}
-		if (sel != old_sel || c == KEY_ESC) selected_at = now_ms();
+		if (sel != old_sel || c == KEY_ESC || c == KEY_TAB || c == KEY_BACKSPACE) selected_at = now_ms();
 	}
 }
 

@@ -110,6 +110,9 @@ static void reset_state(void)
 {
 	nemus = 0;
 	ngames = 0;
+	nview = 0;
+	ntabs = 1;
+	cur_tab = 0;
 	missing[0] = 0;
 	cfg_nemu = 0;
 }
@@ -140,6 +143,8 @@ int main(int argc, char **argv)
 	      "help folder list line 1 fits inside card");
 	check(gameui_text_width("mastersystem, gamegear, sg1000", &gamefont_16) <= W - 92,
 	      "help folder list line 2 fits inside card");
+	check(gameui_text_width("A Play   X Fav   L1/R1 Tab   SELECT Help   START Settings   B Back", &gamefont_16) <= W - 32,
+	      "games list hint bar fits within W - 32");
 
 	/* 2. Empty state: no emulators installed (nemus == 0) */
 	reset_state();
@@ -225,9 +230,13 @@ int main(int argc, char **argv)
 
 	/* 5. Games list: selection highlight moves on KEY_DOWN */
 	reset_state();
+	unlink("/tmp/nzeus-favorites.txt");
 	add_test_emu("nzeus-pcsx", "PlayStation", "psx", ".cue");
-	add_game("/roms/psx/Crash Bandicoot.cue", "psx", "psx");
-	add_game("/roms/psx/Tekken 3.cue", "psx", "psx");
+	add_test_emu("retro-fceumm", "FCEUmm", "nes", ".nes");
+	add_game("/nonexistent-roms/psx/Crash Bandicoot.cue", "psx", "psx");
+	add_game("/nonexistent-roms/psx/Tekken 3.cue", "psx", "psx");
+	add_game("/nonexistent-roms/nes/Super Mario Bros.nes", "nes", "nes");
+	rebuild_tabs();
 	{
 		int keys[] = { KEY_DOWN, KEY_LEFTALT };
 		set_keys(keys, 2);
@@ -241,6 +250,43 @@ int main(int argc, char **argv)
 		      "selection 0 does not highlight row 1");
 		check(region_has_color(frames[1], 8, BAR_H + 6 + ROW_H, 40, BAR_H + 2 * ROW_H - 4, accent),
 		      "KEY_DOWN moves accent highlight to row 1");
+		check(region_has_color(frames[0], 0, H - HINT_H, W, H, rgb565(t->surface_hi)),
+		      "hint bar draws keycap badges");
+		check(!region_has_non_color(frames[0], 0, H - HINT_H, 12, H, surface) &&
+		      !region_has_non_color(frames[0], W - 12, H - HINT_H, W, H, surface),
+		      "hint bar with 'Favorites' keeps >=12px side margins");
+	}
+
+	/* 6. Favorites (X) sort to top across all tabs, and platform tabs (L1 / R1) */
+	{
+		/* All -> DOWN (Tekken 3) -> X (fav Tekken 3 -> moves to row 0)
+		 * -> R1 (PlayStation, 2 games, Tekken 3 still row 0) -> R1 (NES, 1 game)
+		 * -> L1 (PlayStation) -> B */
+		int keys[] = {
+			KEY_DOWN, KEY_SPACE, KEY_BACKSPACE, KEY_BACKSPACE, KEY_TAB, KEY_LEFTALT
+		};
+		set_keys(keys, 6);
+		run_list("Retro Games");
+		check(ntabs == 3, "3 tabs built: All, PlayStation, NES");
+		check(nframes == 6, "tab and favorite actions render 6 frames");
+		check(games[0].fav == 1 && strstr(games[0].path, "Tekken 3") != NULL,
+		      "favorited game moves to top of games[]");
+		check(region_has_color(frames[2], 8, BAR_H + 6, 40, BAR_H + ROW_H - 4, accent),
+		      "selection follows favorited game to row 0");
+		check(cur_tab == 1 && nview == 2 && strstr(games[view[0]].path, "Tekken 3") != NULL,
+		      "PlayStation tab also shows favorited game first");
+		check(!region_has_non_color(frames[4], 8, BAR_H + 4 + ROW_H, W - 8, H - HINT_H, bg),
+		      "NES tab shows only 1 row");
+		check(region_has_non_color(frames[3], 8, BAR_H + 4 + ROW_H, 40, BAR_H + 2 * ROW_H, bg),
+		      "PlayStation tab shows 2 rows");
+
+		/* Verify favorites persistence across reload */
+		games[0].fav = 0;
+		fav_load();
+		qsort(games, ngames, sizeof *games, by_game_name);
+		check(games[0].fav == 1 && strstr(games[0].path, "Tekken 3") != NULL,
+		      "fav_load restores favorite from nzeus-favorites.txt");
+		unlink("/tmp/nzeus-favorites.txt");
 	}
 
 	free(buf);

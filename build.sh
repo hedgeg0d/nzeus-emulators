@@ -86,6 +86,17 @@ grep -v '^#' "$HERE/cores/cores.txt" | while IFS='|' read -r name title system f
                 -c "$c" -o "$o/$(basename "${c%.c}").o"
         done
         "$GCC_CROSS" --sysroot="$SYSROOT" -B"$GCC/" -shared -Wl,-z,execstack -Wl,--gc-sections "$o"/*.o -lm -o "$d/$lib"
+    elif test "$name" = retro-gpsp; then
+        # MIPS needs cacheflush after writing JIT code; Debian's libgcc
+        # __clear_cache is a no-op. PIC selects the shared-library ABI in
+        # gpSP's MIPS assembly and code generator.
+        patch -s -d "$s" -p1 < "$HERE/cores/gpsp/mips-cacheflush.patch"
+        cc_gpsp=$WORK/cc-gpsp
+        printf '#!/bin/sh\nexec %q -DPIC "$@"\n' "$CC_WRAP" > "$cc_gpsp"
+        chmod +x "$cc_gpsp"
+        # shellcheck disable=SC2086
+        make -s -C "$s" -j"$(nproc)" $args CC="$cc_gpsp" CXX="$CXX_WRAP" > "$WORK/$name.log" 2>&1 || { tail -20 "$WORK/$name.log"; exit 1; }
+        cp "$s/$lib" "$d/"
     elif test "$name" = retro-snes9x2005; then
         # The profile was collected on the console with Aladdin, Donkey Kong
         # Country 3 and Super Mario RPG. GCC encodes the absolute object path

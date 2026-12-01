@@ -1,0 +1,13 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -249,8 +249,9 @@
+     __clear_cache(baseaddr, endptr);
+   }
+ #elif defined(MIPS_ARCH)
++  #include <sys/cachectl.h>
+   void platform_cache_sync(void *baseaddr, void *endptr) {
+-    __builtin___clear_cache(baseaddr, endptr);
++    cacheflush(baseaddr, (char *)endptr - (char *)baseaddr, BCACHE);
+   }
+ #else
+   /* x86 CPUs have icache consistency checks */

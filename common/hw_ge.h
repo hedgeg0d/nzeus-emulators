@@ -40,6 +40,10 @@ int hw_ge_use_buffer(void *va, uint32_t phys, size_t size);	/* 0 = ok */
  * offset into hw_ge_src() as RGB565, and this waits for it: a still picture,
  * for a stretch with hw_ge_src_bgr555(0). 0 = done */
 int hw_ge_copy_from_buffer(size_t offset, unsigned w, unsigned h, unsigned pitch);
+/* Where in hw_ge_src()'s room (bytes, a multiple of 64) the copies above write and the
+ * stretches read; 0 (the default, set again by hw_ge_open) = hw_ge_src() itself. Lets a player
+ * keep two pictures (a queue). The CPU-written path (hw_ge_src) always uses 0. 0 = ok. */
+int hw_ge_src_at(size_t offset);
 int hw_ge_copy_from_buffer_async(size_t offset, unsigned w, unsigned h, unsigned pitch);
 
 /* wait until the GE has finished the last picture (it reads the source) */
@@ -64,5 +68,19 @@ typedef struct { unsigned slot, w, h, x, y, alpha; } HwGeOverlay;
 void *hw_ge_overlay(unsigned slot);		/* where to draw it (pitch = its width) */
 void hw_ge_stretch_with(unsigned w, unsigned h, unsigned pitch, unsigned dx, unsigned dy, unsigned dw, unsigned dh,
 			const HwGeOverlay *ov, unsigned n);
+
+/* Pictures put on the screen by the display's vertical blank (with the kernel driver, when it
+ * knows the blank: hw_ge_present_ok). The driver starts the stretch itself in the window around
+ * the blank, one a blank, oldest first: no tearing, and the player need not be there then.
+ * Each slot holds one waiting picture (its source: the hw_ge_src_at place in effect now);
+ * giving a slot again replaces the one waiting there. next = 1: not in the window open now,
+ * only in a later one (a picture queue). Returns at once; 0 = handed over. */
+#define HW_GE_PRESENT_SLOTS 2
+int hw_ge_present_ok(void);
+int hw_ge_present_with(unsigned slot, int next, unsigned w, unsigned h, unsigned pitch, unsigned dx, unsigned dy,
+		       unsigned dw, unsigned dh, const HwGeOverlay *ov, unsigned n);
+int hw_ge_present_cancel(unsigned slot);	/* 0 = it was still waiting, and is not shown */
+int hw_ge_present_stats(unsigned *shown, unsigned *dropped, unsigned *cancelled, unsigned *busy_windows,
+			int *min_us, int *max_us);
 
 #endif

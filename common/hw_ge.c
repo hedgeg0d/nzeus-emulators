@@ -58,6 +58,7 @@ static volatile uint32_t *ge, *sysc;	/* /dev/mem: the registers */
 static int drv = -1;			/* or the driver */
 static uint32_t *drv_q;			/* its queue (uncached) */
 static size_t drv_q_size;
+static uint32_t drv_kicks;		/* our HC16XX_GE_KICKs: done when HC16XX_GE_DONE_OFFSET says so */
 static uint8_t *buf;			/* its picture buffer, mapped (hw_ge_buffer) */
 static uint32_t buf_phys;
 static size_t buf_size = HC16XX_GE_BUF_SIZE;
@@ -65,6 +66,7 @@ static int buf_ext;		/* picture buffer given by hw_ge_use_buffer, not the driver
 static int ready;
 static uint16_t *fbm;
 static uint32_t fb_phys, src_off, band_off, ovl_off, q_off, q_end, gate_saved;
+static uint32_t slot_off;		/* hw_ge_src_at: where in the source room the picture is */
 
 /* The rows of the screen under an overlay (the counter, the volume pop-up) are
  * put together off the screen first - the picture's part, the overlay over it -
@@ -98,6 +100,8 @@ static int open_driver(void)
 	    (p = mmap(NULL, info.queue_size, PROT_READ | PROT_WRITE, MAP_SHARED, drv, 0)) != MAP_FAILED) {
 		drv_q = p;
 		drv_q_size = info.queue_size;
+		/* (the driver counts finished queues from its start, not ours) */
+		drv_kicks = *(volatile uint32_t *)((uint8_t *)drv_q + HC16XX_GE_DONE_OFFSET);
 		return 0;
 	}
 	close(drv);
@@ -176,10 +180,10 @@ int hw_ge_copy_from_buffer_async(size_t offset, unsigned w, unsigned h, unsigned
 
 static int copy_from_buffer(size_t offset, unsigned w, unsigned h, unsigned pitch, int wait)
 {
-	uint32_t d = fb_phys + src_off, s = buf_phys + (uint32_t)offset;
+	uint32_t d = fb_phys + src_off + slot_off, s = buf_phys + (uint32_t)offset;
 
 	if (!ready || drv < 0 || !buf || !w || !h || w > 0xfff || h > 0xfff || pitch > 0xfff ||
-	    offset + ((size_t)(h - 1) * pitch + w) * 2 > buf_size || (size_t)w * h * 2 > band_off - src_off)
+	    offset + ((size_t)(h - 1) * pitch + w) * 2 > buf_size || slot_off + (size_t)w * h * 2 > band_off - src_off)
 		return -1;
 	{
 		const uint32_t cmd[] = {
@@ -209,6 +213,7 @@ int hw_ge_open(int fb_fd, uint16_t *fb, size_t fb_size)
 	fbm = fb;
 	fb_phys = (uint32_t)fix.smem_start;
 	src_off = SCR_W * SCR_H * 2;
+	slot_off = 0;
 	q_off = (uint32_t)fb_size - 0x1000;
 	ovl_off = q_off - HW_GE_OVL_SLOTS * HW_GE_OVL_BYTES;
 	band_off = ovl_off - BANDS * BAND_BYTES;
@@ -248,6 +253,13 @@ int hw_ge_ready(void) { return ready; }
 
 void hw_ge_src_bgr555(int on) { src_fmt = on ? FMT_BGR555 : FMT_RGB565; }
 
+int hw_ge_src_at(size_t offset)
+{
+	if (!ready || offset > band_off - src_off || (offset & 63)) return -1;
+	slot_off = (uint32_t)offset;
+	return 0;
+}
+
 uint16_t *hw_ge_src(size_t *room)
 {
 	if (room) *room = ready ? band_off - src_off : 0;
@@ -259,6 +271,14 @@ void hw_ge_wait(void)
 	long long t0;
 
 	if (!ready || !busy) return;
+	if (drv >= 0 && hw_ge_present_ok()) {	/* our own queue only, not a picture the driver started */
+		volatile uint32_t *done = (volatile uint32_t *)((uint8_t *)drv_q + HC16XX_GE_DONE_OFFSET);
+
+		t0 = mono_ns();
+		while (*done != drv_kicks && mono_ns() - t0 < 50000000LL)
+			usleep(50);
+		if (*done == drv_kicks) { busy = 0; return; }
+	}
 	if (drv >= 0) {
 		if (ioctl(drv, HC16XX_GE_WAIT)) fprintf(stderr, "GE wait: %s\n", strerror(errno));
 		busy = 0;
@@ -281,6 +301,8 @@ int hw_ge_idle(void)
 	static int tried;
 
 	if (!ready || !busy) return 1;
+	if (drv >= 0 && hw_ge_present_ok())	/* the driver counts our finished queues */
+		return *(volatile uint32_t *)((uint8_t *)drv_q + HC16XX_GE_DONE_OFFSET) == drv_kicks;
 	if (!rg && drv < 0) rg = ge;
 	if (!rg && !tried) {
 		int mem = open("/dev/mem", O_RDONLY | O_SYNC | O_CLOEXEC);
@@ -380,7 +402,7 @@ static unsigned picture_part(uint32_t *c, uint32_t base, unsigned w, unsigned h,
 	unsigned sa = qa * h / dh, sb = qb * h / dh;
 
 	if (qb <= qa || sb <= sa) return 0;
-	return node(c, base, fb_phys + src_off + sa * pitch * 2, src_fmt, BLEND_COPY, w, sb - sa, pitch,
+	return node(c, base, fb_phys + src_off + slot_off + sa * pitch * 2, src_fmt, BLEND_COPY, w, sb - sa, pitch,
 		    dx, dy + qa, dw, qb - qa);
 }
 
@@ -396,15 +418,18 @@ static void band_borders(unsigned k, const Band *b, unsigned dx, unsigned dy, un
 			if (y < dy || y >= dy + dh || x < dx || x >= dx + dw) p[(y - b->y0) * SCR_W + x] = 0;
 }
 
-void hw_ge_stretch_with(unsigned w, unsigned h, unsigned pitch, unsigned dx, unsigned dy, unsigned dw, unsigned dh,
-			const HwGeOverlay *ov, unsigned n)
+#define STRETCH_WORDS (16 + 22 * (3 + 3 * BANDS + HW_GE_OVL_SLOTS))
+
+/* The words of a stretch (see hw_ge_stretch_with) into cmd: their number, 0 = nothing to do.
+ * The borders of the bands are drawn here when wait_first: after the engine is free. */
+static unsigned build_stretch(uint32_t *cmd, unsigned w, unsigned h, unsigned pitch, unsigned dx, unsigned dy,
+			      unsigned dw, unsigned dh, const HwGeOverlay *ov, unsigned n, int wait_first)
 {
-	uint32_t cmd[16 + 22 * (3 + 3 * BANDS + HW_GE_OVL_SLOTS)], q;
 	Band band[BANDS];
 	unsigned len = 0, i, k, nb = 0, cur = 0, order[HW_GE_OVL_SLOTS], plain = 0;
 
-	if (!ready || !w || !h || !dw || !dh || w > 0xfff || h > 0xfff || pitch > 0xfff) return;
-	if (dx + dw > SCR_W || dy + dh > SCR_H) return;
+	if (!ready || !w || !h || !dw || !dh || w > 0xfff || h > 0xfff || pitch > 0xfff) return 0;
+	if (dx + dw > SCR_W || dy + dh > SCR_H) return 0;
 	if (n > HW_GE_OVL_SLOTS) n = HW_GE_OVL_SLOTS;
 	{
 		const uint32_t pre[] = {
@@ -447,9 +472,19 @@ void hw_ge_stretch_with(unsigned w, unsigned h, unsigned pitch, unsigned dx, uns
 	len += picture_part(cmd + len, fb_phys, w, h, pitch, dx, dy, dw, dh, cur, dh);	/* the rest of the picture */
 	for (i = 0; i < n; i++)
 		if (plain & (1u << i)) len += overlay_node(cmd + len, fb_phys, &ov[i]);	/* no band: after the picture */
-	hw_ge_wait();
+	if (wait_first) hw_ge_wait();
 	for (k = 0; k < nb; k++)
 		if (dx || dy || dw < SCR_W || dh < SCR_H) band_borders(k, &band[k], dx, dy, dw, dh);
+	return len;
+}
+
+void hw_ge_stretch_with(unsigned w, unsigned h, unsigned pitch, unsigned dx, unsigned dy, unsigned dw, unsigned dh,
+			const HwGeOverlay *ov, unsigned n)
+{
+	uint32_t cmd[STRETCH_WORDS], q;
+	unsigned len = build_stretch(cmd, w, h, pitch, dx, dy, dw, dh, ov, n, 1), i;
+
+	if (!len) return;
 	if (drv >= 0) {
 		kick_drv(cmd, len);
 		return;
@@ -468,12 +503,66 @@ void hw_ge_stretch_with(unsigned w, unsigned h, unsigned pitch, unsigned dx, uns
 	busy = 1;
 }
 
+/* Pictures at the vertical blank (the driver's HC16XX_GE_PRESENT). Their words live in the upper
+ * half of the driver's queue, one place per slot, and stay there until the driver started them. */
+#define PRESENT_Q_OFF	0x8000u
+#define PRESENT_Q_BYTES	0x2000u
+
+int hw_ge_present_ok(void)
+{
+	static int ok = -1;
+	struct hc16xx_ge_present_stats st;
+
+	if (ok < 0) ok = ready && drv >= 0 && drv_q_size >= PRESENT_Q_OFF + HW_GE_PRESENT_SLOTS * PRESENT_Q_BYTES &&
+		!ioctl(drv, HC16XX_GE_PRESENT_STATS, &st);
+	return ok;
+}
+
+int hw_ge_present_with(unsigned slot, int next, unsigned w, unsigned h, unsigned pitch, unsigned dx, unsigned dy,
+		       unsigned dw, unsigned dh, const HwGeOverlay *ov, unsigned n)
+{
+	uint32_t cmd[STRETCH_WORDS];
+	unsigned len;
+	struct hc16xx_ge_present p;
+
+	if (!hw_ge_present_ok() || slot >= HW_GE_PRESENT_SLOTS) return -1;
+	if (ioctl(drv, HC16XX_GE_PRESENT_CANCEL, &slot) && errno == EBUSY)	/* its words are rewritten now: */
+		ioctl(drv, HC16XX_GE_WAIT);					/* not while the engine reads them */
+	len = build_stretch(cmd, w, h, pitch, dx, dy, dw, dh, ov, n, 0);
+	if (!len || len * 4 > PRESENT_Q_BYTES) return -1;
+	p.start = PRESENT_Q_OFF + slot * PRESENT_Q_BYTES;
+	p.end = p.start + len * 4 - 4;
+	p.flags = next ? HC16XX_GE_PRESENT_NEXT : 0;
+	p.cookie = slot;
+	memcpy((uint8_t *)drv_q + p.start, cmd, len * 4);
+	if (ioctl(drv, HC16XX_GE_PRESENT, &p)) { fprintf(stderr, "GE present: %s\n", strerror(errno)); return -1; }
+	return 0;
+}
+
+int hw_ge_present_cancel(unsigned slot)
+{
+	if (!hw_ge_present_ok()) return -1;
+	return ioctl(drv, HC16XX_GE_PRESENT_CANCEL, &slot) ? -1 : 0;
+}
+
+int hw_ge_present_stats(unsigned *shown, unsigned *dropped, unsigned *cancelled, unsigned *busy_windows,
+			int *min_us, int *max_us)
+{
+	struct hc16xx_ge_present_stats st;
+
+	if (!hw_ge_present_ok() || ioctl(drv, HC16XX_GE_PRESENT_STATS, &st)) return -1;
+	*shown = st.shown; *dropped = st.dropped; *cancelled = st.cancelled; *busy_windows = st.busy;
+	*min_us = st.min_us; *max_us = st.max_us;
+	return 0;
+}
+
 static void kick_drv(const uint32_t *cmd, unsigned len)
 {
 	struct hc16xx_ge_kick kick = { 0, len * 4 - 4 };
 
 	memcpy(drv_q, cmd, len * 4);
 	if (ioctl(drv, HC16XX_GE_KICK, &kick)) { fprintf(stderr, "GE kick: %s\n", strerror(errno)); return; }
+	drv_kicks++;
 	busy = 1;
 }
 

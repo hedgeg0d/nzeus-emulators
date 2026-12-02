@@ -21,6 +21,13 @@
 #include <linux/types.h>
 
 #define HC16XX_GE_QUEUE_SIZE	0x10000
+/*
+ * The last word of the queue mapping is the driver's: the number of
+ * HC16XX_GE_KICK queues finished so far (a picture queue does not count), so
+ * a player can see that its own queue is done without a system call. Queues
+ * must not use it.
+ */
+#define HC16XX_GE_DONE_OFFSET	(HC16XX_GE_QUEUE_SIZE - 4)
 
 /*
  * The picture buffer: physically contiguous memory that the CPU maps cached,
@@ -61,6 +68,51 @@ struct hc16xx_ge_sync {
 	__u32 size;
 };
 
+/*
+ * A queue that puts a picture on the screen, started by the driver at the
+ * display's vertical blank (HC16XX_GE_PRESENT). The screen is scanned out
+ * while the engine writes it, so a picture written at any other moment shows
+ * part old, part new (tearing). The engine writes the screen several times
+ * faster than it is scanned out, so a queue started from shortly before the
+ * blank until shortly after it stays clear of the scan-out; the driver starts
+ * each one in that window, one per blank, oldest first, from a timer. Up to
+ * HC16XX_GE_PRESENT_MAX wait; one more drops the oldest. start and end are
+ * as for HC16XX_GE_KICK; the words must stay unchanged until the queue has
+ * run or been cancelled. cookie names it for HC16XX_GE_PRESENT_CANCEL.
+ * HC16XX_GE_PRESENT_NEXT: not in the window open now, but the next one (a
+ * picture shown one frame later, so a late frame does not show). Without the
+ * display driver's line counter, HC16XX_GE_PRESENT fails with ENODEV.
+ *
+ * HC16XX_GE_PRESENT_CANCEL: 0 = it was waiting and is not shown; ENOENT =
+ * nothing waits under that cookie; EBUSY = it runs now (HC16XX_GE_WAIT before
+ * its words are changed).
+ *
+ * HC16XX_GE_KICK does not wait for a picture queue that is running: it
+ * leaves its queue to the driver, which starts it when the engine is free
+ * (only one such; a second HC16XX_GE_KICK waits). HC16XX_GE_WAIT waits for
+ * all of it.
+ */
+#define HC16XX_GE_PRESENT_MAX	2
+#define HC16XX_GE_PRESENT_NEXT	1
+
+struct hc16xx_ge_present {
+	__u32 start;
+	__u32 end;
+	__u32 flags;
+	__u32 cookie;
+};
+
+struct hc16xx_ge_present_stats {
+	__u32 shown;		/* pictures started */
+	__u32 dropped;		/* replaced by a newer one while waiting */
+	__u32 cancelled;
+	__u32 busy;		/* windows the engine was still busy at first */
+	__s32 min_us;		/* the starts, in us after the blank began */
+	__s32 max_us;
+	__u32 pending;		/* waiting now */
+	__u32 reserved;
+};
+
 #define HC16XX_GE_IOC_MAGIC	'g'
 #define HC16XX_GE_GET_INFO	_IOR(HC16XX_GE_IOC_MAGIC, 0x10, struct hc16xx_ge_info)
 #define HC16XX_GE_KICK		_IOW(HC16XX_GE_IOC_MAGIC, 0x11, struct hc16xx_ge_kick)
@@ -68,5 +120,8 @@ struct hc16xx_ge_sync {
 #define HC16XX_GE_RESET		_IO(HC16XX_GE_IOC_MAGIC, 0x13)
 #define HC16XX_GE_BUFFER	_IOR(HC16XX_GE_IOC_MAGIC, 0x14, struct hc16xx_ge_buffer)
 #define HC16XX_GE_SYNC		_IOW(HC16XX_GE_IOC_MAGIC, 0x15, struct hc16xx_ge_sync)
+#define HC16XX_GE_PRESENT	_IOW(HC16XX_GE_IOC_MAGIC, 0x16, struct hc16xx_ge_present)
+#define HC16XX_GE_PRESENT_CANCEL _IOW(HC16XX_GE_IOC_MAGIC, 0x17, __u32)
+#define HC16XX_GE_PRESENT_STATS	_IOR(HC16XX_GE_IOC_MAGIC, 0x18, struct hc16xx_ge_present_stats)
 
 #endif /* _UAPI_LINUX_HC16XX_GE_H */

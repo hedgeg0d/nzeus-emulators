@@ -36,6 +36,8 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/time.h>
+#include <ucontext.h>
 #include <time.h>
 #include <unistd.h>
 #include "hw.h"
@@ -457,6 +459,57 @@ static unsigned long bench_limit;
 static struct { unsigned long frame; uint32_t pad; } *bench_tr;
 static size_t bench_n, bench_i;
 static uint32_t bench_pad, bench_last = ~0u;
+
+/* NZ_BENCH_PROF=FILE: where the time goes. A timer (1 ms) records the program counter and the frame
+ * number; every frame's time in the core is recorded too. At the end FILE gets "F frame us" lines,
+ * "S frame pc" lines and the executable mappings ("M ..."), to turn the counters into function
+ * names on the PC with nm of the unstripped core (tools/prof-report.py). */
+#define PROF_MAX 400000
+static struct { uint32_t pc, frame; } prof_s[PROF_MAX];
+static unsigned prof_n;
+static uint32_t prof_us[200000];
+static volatile unsigned long prof_frame;
+static const char *prof_path;
+
+static void prof_tick(int sig, siginfo_t *si, void *uc)
+{
+	(void)sig; (void)si;
+	if (prof_n < PROF_MAX) {
+		prof_s[prof_n].pc = (uint32_t)((ucontext_t *)uc)->uc_mcontext.pc;
+		prof_s[prof_n].frame = (uint32_t)prof_frame;
+		prof_n++;
+	}
+}
+
+static void prof_start(void)
+{
+	struct sigaction sa = { 0 };
+	struct itimerval it = { { 0, 1000 }, { 0, 1000 } };
+
+	sa.sa_sigaction = prof_tick;
+	sa.sa_flags = SA_SIGINFO | SA_RESTART;
+	sigaction(SIGALRM, &sa, NULL);
+	setitimer(ITIMER_REAL, &it, NULL);
+}
+
+static void prof_dump(unsigned long frames)
+{
+	struct itimerval off = { { 0, 0 }, { 0, 0 } };
+	FILE *f = fopen(prof_path, "w");
+	char line[512];
+	unsigned long i;
+	FILE *m;
+
+	setitimer(ITIMER_REAL, &off, NULL);
+	if (!f) return;
+	for (i = 0; i < frames && i < 200000; i++) fprintf(f, "F %lu %u\n", i, prof_us[i]);
+	for (i = 0; i < prof_n; i++) fprintf(f, "S %u %x\n", prof_s[i].frame, prof_s[i].pc);
+	if ((m = fopen("/proc/self/maps", "r"))) {
+		while (fgets(line, sizeof line, m)) if (strstr(line, " r-xp ") && strchr(line, '/')) fprintf(f, "M %s", line);
+		fclose(m);
+	}
+	fclose(f);
+}
 
 static void bench_load(const char *path)
 {
@@ -1043,6 +1096,7 @@ int retro_main(int argc, char **argv)
 		if ((e = getenv("NZ_BENCH_REPLAY")) && *e) bench_load(e);
 		else if ((e = getenv("NZ_BENCH_RECORD")) && *e) bench_rec = fopen(e, "w");
 		bench_start_ns = mono_ns();
+		if ((e = getenv("NZ_BENCH_PROF")) && *e) { prof_path = e; prof_start(); }
 	}
 	while (!quit) {
 		long long t_core = stats_on ? mono_ns() : 0;
@@ -1062,7 +1116,9 @@ int retro_main(int argc, char **argv)
 			long long t_run = mono_ns();
 
 			while (bench_replay && bench_i < bench_n && bench_tr[bench_i].frame <= frame) bench_pad = bench_tr[bench_i++].pad;
+			prof_frame = frame;
 			core_run();
+			if (prof_path && frame < 200000) prof_us[frame] = (uint32_t)((double)(mono_ns() - t_run) * 0.001);	/* (double: a 64-bit division does not link here) */
 			emu_busy_ns += mono_ns() - t_run;
 			emu_frames++;
 			bench_core_ns += mono_ns() - t_run;
@@ -1120,6 +1176,7 @@ int retro_main(int argc, char **argv)
 	unload_game();
 	core_deinit();
 	close_screen();
+	if (prof_path) prof_dump(frame);
 	if (bench_rec) { fprintf(bench_rec, "end %lu\n", frame); fclose(bench_rec); }
 	if (bench_rec || bench_replay || bench_nolimit || bench_limit) {
 		struct timespec cpu;

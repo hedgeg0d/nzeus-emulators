@@ -36,6 +36,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <sys/time.h>
 #include <ucontext.h>
 #include <time.h>
@@ -468,6 +469,7 @@ static uint32_t bench_pad, bench_last = ~0u;
 static struct { uint32_t pc, frame; } prof_s[PROF_MAX];
 static unsigned prof_n;
 static uint32_t prof_us[200000];
+static uint32_t prof_flt[200000], prof_csw[200000], prof_ics[200000];	/* page faults, blocked waits, preemptions in the frame */
 static volatile unsigned long prof_frame;
 static const char *prof_path;
 
@@ -502,7 +504,7 @@ static void prof_dump(unsigned long frames)
 
 	setitimer(ITIMER_REAL, &off, NULL);
 	if (!f) return;
-	for (i = 0; i < frames && i < 200000; i++) fprintf(f, "F %lu %u\n", i, prof_us[i]);
+	for (i = 0; i < frames && i < 200000; i++) fprintf(f, "F %lu %u %u %u %u\n", i, prof_us[i], prof_flt[i], prof_csw[i], prof_ics[i]);
 	for (i = 0; i < prof_n; i++) fprintf(f, "S %u %x\n", prof_s[i].frame, prof_s[i].pc);
 	if ((m = fopen("/proc/self/maps", "r"))) {
 		while (fgets(line, sizeof line, m)) if (strstr(line, " r-xp ") && strchr(line, '/')) fprintf(f, "M %s", line);
@@ -1116,9 +1118,18 @@ int retro_main(int argc, char **argv)
 			long long t_run = mono_ns();
 
 			while (bench_replay && bench_i < bench_n && bench_tr[bench_i].frame <= frame) bench_pad = bench_tr[bench_i++].pad;
+			struct rusage ru0, ru1;
+
 			prof_frame = frame;
+			if (prof_path) getrusage(RUSAGE_SELF, &ru0);
 			core_run();
-			if (prof_path && frame < 200000) prof_us[frame] = (uint32_t)((double)(mono_ns() - t_run) * 0.001);	/* (double: a 64-bit division does not link here) */
+			if (prof_path && frame < 200000) {
+				getrusage(RUSAGE_SELF, &ru1);
+				prof_us[frame] = (uint32_t)((double)(mono_ns() - t_run) * 0.001);	/* (double: a 64-bit division does not link here) */
+				prof_flt[frame] = (uint32_t)(ru1.ru_minflt - ru0.ru_minflt);
+				prof_csw[frame] = (uint32_t)(ru1.ru_nvcsw - ru0.ru_nvcsw);
+				prof_ics[frame] = (uint32_t)(ru1.ru_nivcsw - ru0.ru_nivcsw);
+			}
 			emu_busy_ns += mono_ns() - t_run;
 			emu_frames++;
 			bench_core_ns += mono_ns() - t_run;
@@ -1182,6 +1193,11 @@ int retro_main(int argc, char **argv)
 		struct timespec cpu;
 		double wall = (mono_ns() - bench_start_ns) / 1e9;
 
+		struct rusage ru;
+
+		getrusage(RUSAGE_SELF, &ru);
+		printf("RUSAGE user=%ld.%03ld sys=%ld.%03ld minflt=%ld majflt=%ld vcsw=%ld ivcsw=%ld\n", (long)ru.ru_utime.tv_sec, (long)ru.ru_utime.tv_usec / 1000,
+		       (long)ru.ru_stime.tv_sec, (long)ru.ru_stime.tv_usec / 1000, ru.ru_minflt, ru.ru_majflt, ru.ru_nvcsw, ru.ru_nivcsw);
 		clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu);
 		printf("BENCH frames=%lu wall=%.2f fps=%.1f core=%.2fms/frame cpu=%.2f\n", frame, wall, frame / wall,
 		       bench_core_ns / 1e6 / (frame ? frame : 1), cpu.tv_sec + cpu.tv_nsec / 1e9);

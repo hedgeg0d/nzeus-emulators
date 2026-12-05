@@ -78,6 +78,8 @@ grep -v '^#' "$HERE/cores/cores.txt" | while IFS='|' read -r name title system f
         # instruction would trap): PSG clock in 16.16, YM2612 tables made on a PC.
         # The edits keep every function's line and block layout, so the profile still fits.
         patch -s -d "$s" -p1 < "$HERE/cores/gwenesis/no-float.patch"
+        # the YM2612 tables as 16-bit (they were 32-bit: 26 KB + 4 KB, the data cache is 32 KB): 4-5% faster
+        patch -s -d "$s" -p1 < "$HERE/cores/gwenesis/speed.patch"
         rm -rf "$o" "$prof"; mkdir -p "$o" "$prof$o"
         tar -xzf "$HERE/cores/gwenesis/pgo.tar.gz" -C "$prof$o/"
         for n in 1030 1086; do sed -n "${n}p" "$g/vdp/gwenesis_vdp_gfx.c" | grep -q GNW_TARGET_MARIO || { echo "gwenesis changed: line $n"; exit 1; }; done

@@ -123,6 +123,9 @@ int main(int argc, char **argv)
 		shot_dir = argv[2];
 		mkdir(shot_dir, 0755);
 	}
+	gameui_batt_capacity = "/nonexistent/capacity"; gameui_batt_charger = "/nonexistent/online";
+	gameui_batt_levels = "/nonexistent/levels"; gameui_batt_conf = "/nonexistent/console.conf";
+	setenv("NZ_BATT", "percent", 1);
 	roms = "/nonexistent-roms";
 	saves = "/tmp";
 	cores = "/nonexistent-cores";
@@ -160,6 +163,62 @@ int main(int argc, char **argv)
 		      "no-emulators single instruction line drawn");
 		check(!region_has_non_color(frames[0], 24, 150, W - 24, H - HINT_H, bg),
 		      "no-emulators screen leaves lower area blank (no system list)");
+	}
+
+	/* 2b. Battery in the top bar: drawn from the capacity file, left of the counter; none without a reading */
+	reset_state();
+	add_test_emu("nzeus-pcsx", "PlayStation", "psx", ".cue .iso .pbp");
+	{
+		FILE *cf = fopen("/tmp/nz-test-capacity", "w");
+		int keys[] = { KEY_LEFTALT };
+		if (cf) { fputs("73\n", cf); fclose(cf); }
+		gameui_batt_capacity = "/tmp/nz-test-capacity";
+		gameui_battery_refresh();
+		set_keys(keys, 1);
+		run_list("Retro Games");
+		save_ppm("02b_battery", frames[0]);
+		check(region_has_non_color(frames[0], W - 100, 6, W - 16, BAR_H - 6, surface),
+		      "battery picture and percent drawn in the top bar");
+		save_ppm("02b_battery_percent", frames[0]);
+		setenv("NZ_BATT", "bars", 1);
+		gameui_battery_refresh();
+		reset_state();
+		add_test_emu("nzeus-pcsx", "PlayStation", "psx", ".cue .iso .pbp");
+		set_keys(keys, 1);
+		run_list("Retro Games");
+		save_ppm("02b_battery_bars", frames[0]);
+		check(region_has_non_color(frames[0], W - 40, 6, W - 16, BAR_H - 6, surface),
+		      "bars mode draws the sign");
+		check(!region_has_non_color(frames[0], W - 100, 6, W - 50, BAR_H - 6, surface),
+		      "bars mode draws no percent text");
+		setenv("NZ_BATT", "auto", 1);
+		gameui_batt_capacity = "/nonexistent/capacity";
+		gameui_battery_refresh();
+		gameui_battery_refresh();
+		reset_state();
+		add_test_emu("nzeus-pcsx", "PlayStation", "psx", ".cue .iso .pbp");
+		set_keys(keys, 1);
+		run_list("Retro Games");
+		check(!region_has_non_color(frames[0], W - 100, 6, W - 16, BAR_H - 6, surface),
+		      "no battery drawn without a reading");
+		/* the in-game menu (hold SELECT) shows it too, in the title row */
+		{
+			static uint16_t shot[W * H];
+			GameMenuItem it[2] = { { "Volume", "50%" }, { "Back", NULL } };
+			int mx, my, mw, mh;
+			FILE *cf2 = fopen("/tmp/nz-test-capacity", "w");
+			if (cf2) { fputs("40\n", cf2); fclose(cf2); }
+			gameui_batt_capacity = "/tmp/nz-test-capacity";
+			setenv("NZ_BATT", "percent", 1);
+			gameui_battery_refresh();
+			for (int i = 0; i < W * H; i++) shot[i] = bg;
+			gameui_menu(shot, "Menu", it, 2, 0, "hint");
+			gameui_menu_box(2, &mx, &my, &mw, &mh);
+			save_ppm("02c_game_menu_battery", shot);
+			check(region_has_non_color(shot, mx + mw - 110, my + 10, mx + mw - 14, my + 40, surface),
+			      "in-game menu draws the battery in its title row");
+		}
+		unlink("/tmp/nz-test-capacity");
 	}
 
 	/* 3. Empty state: some emulators installed, no games + SELECT Help + START Settings */

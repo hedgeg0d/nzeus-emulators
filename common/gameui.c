@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "font8.h"
 #include "gameui.h"
 
@@ -280,6 +281,126 @@ void gameui_copy_rect(uint16_t *dst, const uint16_t *src, int x, int y, int w, i
 		memcpy(dst + (y + r) * GAMEUI_W + x, src + (y + r) * GAMEUI_W + x, (size_t)w * 2);
 }
 
+/* ---------------------------------------------------------------- battery */
+/* The charge, for the top bar of the Games list and the in-game menu: Linux's capacity file
+ * if the kernel has one, else the power driver's raw level on the stock scale (128 empty ..
+ * 175 full), the same line as NZEUS Deck's hw_modern.c. Shown as the Deck shows it
+ * (Settings > Appearance > Battery, NZ_BATT = auto / percent / bars from the Games app;
+ * auto follows console.conf battery_display). Nothing when the level is unknown. */
+const char *gameui_batt_capacity = "/sys/class/power_supply/battery/capacity";
+const char *gameui_batt_charger = "/sys/class/power_supply/charger/online";
+const char *gameui_batt_levels = "/sys/bus/platform/devices/188184d0.power/stock_levels";
+const char *gameui_batt_conf = "/etc/nzeus/console.conf";
+
+static int read_int(const char *path)
+{
+	FILE *f = fopen(path, "r");
+	int v = -1;
+	if (!f) return -1;
+	if (fscanf(f, "%d", &v) != 1) v = -1;
+	fclose(f);
+	return v;
+}
+
+static int stock_level(const char *name)
+{
+	char text[128], key[32];
+	const char *p;
+	size_t k;
+	FILE *f = fopen(gameui_batt_levels, "r");
+	if (!f) return -1;
+	if (!fgets(text, sizeof text, f)) text[0] = 0;
+	fclose(f);
+	snprintf(key, sizeof key, "%s=", name);
+	k = strlen(key);
+	for (p = text; *p; p++)
+		if ((p == text || p[-1] == ' ') && !strncmp(p, key, k)) {
+			int v;
+			return sscanf(p + k, "%d", &v) == 1 ? v : -1;
+		}
+	return -1;
+}
+
+static int battery_read(int *charging)
+{
+	int pct = read_int(gameui_batt_capacity), raw, online = read_int(gameui_batt_charger);
+
+	*charging = online >= 0 ? online == 1 : stock_level("charger") >= 64;
+	if (pct >= 0 && pct <= 100) return pct;
+	raw = stock_level("battery");
+	if (raw < 100 || raw > 255) return -1;		/* never seen below ~128: a bad reading */
+	return raw <= 128 ? 0 : raw >= 175 ? 100 : (raw - 128) * 100 / (175 - 128);
+}
+
+static int batt_pct = -1, batt_chg;
+static time_t batt_at;
+void gameui_battery_refresh(void) { batt_at = 0; }	/* read again at the next draw */
+
+/* re-read at most every 10 s (the menus redraw on every key press) */
+static int battery(int *charging)
+{
+	time_t now = time(NULL);
+
+	if (!batt_at || now - batt_at >= 10 || now < batt_at) {
+		batt_pct = battery_read(&batt_chg);
+		batt_at = now;
+	}
+	*charging = batt_chg;
+	return batt_pct;
+}
+
+static int battery_bars(void)
+{
+	const char *s = getenv("NZ_BATT");
+	char line[160];
+	FILE *f;
+	int bars = 0;
+
+	if (s && !strcmp(s, "percent")) return 0;
+	if (s && !strcmp(s, "bars")) return 1;
+	if (!(f = fopen(gameui_batt_conf, "r"))) return 0;
+	while (fgets(line, sizeof line, f)) {
+		char key[32] = "", val[32] = "";
+		if (line[0] != '#' && sscanf(line, " %31[^ =] = %31s", key, val) == 2 && !strcmp(key, "battery_display"))
+			bars = !strcmp(val, "bars");
+	}
+	fclose(f);
+	return bars;
+}
+
+int gameui_battery(uint16_t *fb, int right, int top, int h)
+{
+	int chg, pct = battery(&chg), bw = 26, bh = 14, y, x, bars = battery_bars();
+	uint32_t col;
+	char txt[16];
+
+	if (pct < 0) return right;
+	if (bars) {
+		x = right;
+	} else {
+		snprintf(txt, sizeof txt, "%d%%", pct);
+		x = right - gameui_text_width(txt, &gamefont_16);
+		gameui_text(fb, x, top + (h - gamefont_16.line_height) / 2, txt, &gamefont_16, th.muted);
+		x -= 8;
+	}
+	x -= bw + 3;					/* the picture, then its nub */
+	y = top + (h - bh) / 2;
+	col = chg ? th.accent : pct <= 15 ? 0xe0463c : th.muted;
+	gameui_round_rect(fb, x, y, bw, bh, th.radius ? 3 : 0, col, 255);
+	gameui_round_rect(fb, x + bw, y + 4, 3, bh - 8, 0, col, 255);
+	gameui_round_rect(fb, x + 2, y + 2, bw - 4, bh - 4, th.radius ? 2 : 0, th.surface, 255);
+	if (bars) {					/* 4 bars, the Deck's levels (80 / 55 / 30 / 10 %) */
+		int n = pct > 80 ? 4 : pct > 55 ? 3 : pct > 30 ? 2 : pct > 10 ? 1 : 0, i;
+		for (i = 0; i < n; i++)
+			gameui_round_rect(fb, x + 4 + i * 5, y + 4, 4, bh - 8, 0, col, 255);
+	} else {
+		int fillw = (bw - 8) * pct / 100;
+		if (pct > 0 && fillw < 1) fillw = 1;
+		gameui_round_rect(fb, x + 4, y + 4, fillw, bh - 8, 0, col, 255);
+	}
+	return x;
+}
+
 void gameui_menu(uint16_t *fb, const char *title, const GameMenuItem *items, int n, int sel, const char *hint)
 {
 	const GameFont *big = &gamefont_22, *small = &gamefont_16;
@@ -299,6 +420,7 @@ void gameui_menu(uint16_t *fb, const char *title, const GameMenuItem *items, int
 	gameui_round_rect(fb, x - 1, y - 1, w + 2, h + 2, th.radius + 1, th.border, 255);
 	gameui_round_rect(fb, x, y, w, h, th.radius, th.surface, 255);
 	gameui_text(fb, x + pad, y + pad, title, big, th.accent);
+	gameui_battery(fb, x + w - pad - 22, y + pad, big->line_height);	/* left of the "more above" arrow */
 	ry = y + pad + big->line_height + 10;
 	gameui_round_rect(fb, x + pad, ry, w - 2 * pad, 1, 0, th.border, 255);	/* a line under the title */
 	ry += 4;

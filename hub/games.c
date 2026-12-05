@@ -146,6 +146,7 @@ static void use_deck_settings(void)
 			key_accept = KEY_LEFTALT; key_back = KEY_LEFTCTRL;
 			name_accept = 'B'; name_back = 'A';
 		}
+		if (!strncmp(line, "battery_display=", 16)) setenv("NZ_BATT", line + 16, 1);	/* auto / percent / bars: for the players too */
 		if (strncmp(line, "theme=", 6) || getenv("NZ_UI")) continue;
 		for (i = 0; i < sizeof themes / sizeof *themes; i++)
 			if (!strcmp(line + 6, themes[i].id)) setenv("NZ_UI", themes[i].ui, 1);
@@ -733,11 +734,17 @@ static void bars(const char *title, const char *right, const char *hint)
 {
 	const GameTheme *t = gameui_theme();
 	char h[160];
+	int right_edge;
 
 	gameui_round_rect(buf, 0, 0, W, BAR_H, 0, t->surface, 255);
 	gameui_text(buf, 16, (BAR_H - gamefont_22.line_height) / 2, title, &gamefont_22, t->accent);
-	if (right) gameui_text(buf, W - 16 - gameui_text_width(right, &gamefont_16),
-			       (BAR_H - gamefont_16.line_height) / 2, right, &gamefont_16, t->muted);
+	right_edge = W - 16;
+	if (right && right[0]) {
+		gameui_text(buf, W - 16 - gameui_text_width(right, &gamefont_16),
+			    (BAR_H - gamefont_16.line_height) / 2, right, &gamefont_16, t->muted);
+		right_edge -= gameui_text_width(right, &gamefont_16) + 18;
+	}
+	gameui_battery(buf, right_edge, 0, BAR_H);
 	gameui_round_rect(buf, 0, H - HINT_H, W, HINT_H, 0, t->surface, 255);
 	if (hint && hint[0]) {
 		snprintf(h, sizeof h, "%s", hint);

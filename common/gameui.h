@@ -41,6 +41,12 @@ void gameui_volume(uint16_t *fb, int percent);
 void gameui_fps_box(const char *text, int *x, int *y, int *w, int *h);
 void gameui_volume_box(int *x, int *y, int *w, int *h);
 
+/* The battery (charge as the Deck shows it: bars or percent), its right edge at RIGHT, centred in
+ * the band TOP .. TOP + H. Returns its left edge; draws nothing if the level is unknown. */
+int gameui_battery(uint16_t *fb, int right, int top, int h);
+void gameui_battery_refresh(void);
+extern const char *gameui_batt_capacity, *gameui_batt_charger, *gameui_batt_levels, *gameui_batt_conf;	/* (the tests) */
+
 typedef struct {
 	const char *label;
 	const char *value;		/* NULL: a button (Back, Quit), else shown as < value > */

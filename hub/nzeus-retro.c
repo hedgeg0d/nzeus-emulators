@@ -442,6 +442,40 @@ static SelectHold sel_hold;
 static long sel_tap_until;
 static int sel_swallow, menu_wanted;
 
+/* ---------- benchmark (environment variables, for testing a core or the player) ----------
+ *   NZ_BENCH_RECORD=FILE   play yourself; the buttons are saved per frame (a line "FRAME HEXPAD" for
+ *                          every change, and "end FRAMES" when the player ends)
+ *   NZ_BENCH_REPLAY=FILE   plays that input back, ignoring the buttons; ends with the trace
+ *   NZ_BENCH_FRAMES=N      ends after N frames (record: a cap on the length)
+ *   NZ_BENCH_NOLIMIT=1     no pacing (neither the clock nor the sound card): the speed the console has
+ * Prints "BENCH frames= wall= fps= core= cpu=" at the end. Start from a fresh save folder so every run
+ * begins at the same place. */
+static FILE *bench_rec;
+static long long bench_start_ns, bench_core_ns;
+static int bench_replay, bench_nolimit;
+static unsigned long bench_limit;
+static struct { unsigned long frame; uint32_t pad; } *bench_tr;
+static size_t bench_n, bench_i;
+static uint32_t bench_pad, bench_last = ~0u;
+
+static void bench_load(const char *path)
+{
+	FILE *f = fopen(path, "r");
+	char line[64];
+	unsigned long fr;
+	unsigned v;
+
+	if (!f) { perror(path); exit(3); }
+	bench_tr = malloc(sizeof *bench_tr * 200000);
+	while (bench_tr && fgets(line, sizeof line, f)) {
+		if (sscanf(line, "end %lu", &fr) == 1) { if (!bench_limit || fr < bench_limit) bench_limit = fr; }
+		else if (sscanf(line, "%lu %x", &fr, &v) == 2 && bench_n < 200000) { bench_tr[bench_n].frame = fr; bench_tr[bench_n].pad = v; bench_n++; }
+	}
+	fclose(f);
+	if (!bench_tr || !bench_n) { fprintf(stderr, "nzeus-retro: %s: no input in the trace\n", path); exit(3); }
+	bench_replay = 1;
+}
+
 static void poll_buttons(void)
 {
 	struct input_event ev;
@@ -449,6 +483,7 @@ static void poll_buttons(void)
 	unsigned k;
 	long t = now_ms();
 
+	if (bench_replay) return;			/* the trace is the player */
 	if (sel_tap_until && t >= sel_tap_until) { pad &= ~SELECT_BIT; sel_tap_until = 0; }
 	for (i = 0; i < ndev; i++)
 		while (read(devs[i].fd, &ev, sizeof ev) == (ssize_t)sizeof ev) {
@@ -671,13 +706,17 @@ static int16_t input_state(unsigned port, unsigned device, unsigned index, unsig
 {
 	(void)index;
 	if (port || device != RETRO_DEVICE_JOYPAD || id > 15) return 0;
-	return (pad >> id) & 1;
+	return ((bench_replay ? bench_pad : pad) >> id) & 1;
 }
 
 /* ---------- sound ---------- */
 #define OUT_RATE 44100
 static double in_rate = OUT_RATE;
-static double frac;
+/* The resampler runs in integers (8.24 fixed point): in Turbo mode the console has no FPU and
+ * every float instruction traps into the kernel, which cost more than the whole PSG and FM sound. */
+static unsigned rs_step = 1u << 24;	/* source frames per output frame; set from in_rate at start */
+static int rs_same = 1;			/* the core already plays at OUT_RATE */
+static unsigned rs_frac;
 static int16_t last_l, last_r;
 
 /* Write all of it to the card. The card's buffer being full is what paces the
@@ -687,6 +726,7 @@ static void pcm_flush(const int16_t *buf, size_t n)
 	size_t done = 0;
 	struct timespec t0, t1;
 
+	if (bench_nolimit) return;			/* (the sound card's room is what paces the player) */
 	clock_gettime(CLOCK_MONOTONIC, &t0);
 	while (done < n) {
 		size_t t = hw_pcm_write(buf + done * 2, n - done);
@@ -714,23 +754,24 @@ static size_t audio_batch(const int16_t *in, size_t frames)
 static size_t audio_batch_inner(const int16_t *in, size_t frames)
 {
 	static int16_t out[2048 * 2];
-	double step = in_rate / OUT_RATE;
 	size_t i, n = 0;
 
-	if (in_rate == OUT_RATE) {
+	if (rs_same) {
 		pcm_flush(in, frames);
 		return frames;
 	}
 	for (i = 0; i < frames; i++) {
 		int16_t l = in[i * 2], r = in[i * 2 + 1];
 
-		while (frac < 1.0) {			/* output points between the previous source frame and this one */
-			out[n * 2] = (int16_t)(last_l + (l - last_l) * frac);
-			out[n * 2 + 1] = (int16_t)(last_r + (r - last_r) * frac);
-			frac += step;
+		while (rs_frac < (1u << 24)) {		/* output points between the previous source frame and this one */
+			int w = (int)(rs_frac >> 12);	/* 12 bits of weight: 16-bit sample * 4096 stays in an int */
+
+			out[n * 2] = (int16_t)(last_l + (((l - last_l) * w) >> 12));
+			out[n * 2 + 1] = (int16_t)(last_r + (((r - last_r) * w) >> 12));
+			rs_frac += rs_step;
 			if (++n == 2048) { pcm_flush(out, n); n = 0; }
 		}
-		frac -= 1.0;
+		rs_frac -= 1u << 24;
 		last_l = l;
 		last_r = r;
 	}
@@ -974,6 +1015,8 @@ int retro_main(int argc, char **argv)
 	get_av_info(&av);
 	set_aspect(av.geometry.aspect_ratio);
 	in_rate = av.timing.sample_rate > 0 ? av.timing.sample_rate : OUT_RATE;
+	rs_same = in_rate == OUT_RATE;
+	rs_step = (unsigned)(in_rate / OUT_RATE * 16777216.0 + 0.5);
 	period_ns = (long)(1e9 / (av.timing.fps > 1 ? av.timing.fps : 60.0));
 	target_fps = av.timing.fps > 1 ? av.timing.fps : 60.0;
 	srm_load();
@@ -992,6 +1035,15 @@ int retro_main(int argc, char **argv)
 
 	clock_gettime(CLOCK_MONOTONIC, &next);
 	stats_on = access("/tmp/nzeus-retro-stats", F_OK) == 0;
+	{
+		const char *e;
+
+		if ((e = getenv("NZ_BENCH_FRAMES")) && atol(e) > 0) bench_limit = (unsigned long)atol(e);
+		bench_nolimit = (e = getenv("NZ_BENCH_NOLIMIT")) && atoi(e) != 0;
+		if ((e = getenv("NZ_BENCH_REPLAY")) && *e) bench_load(e);
+		else if ((e = getenv("NZ_BENCH_RECORD")) && *e) bench_rec = fopen(e, "w");
+		bench_start_ns = mono_ns();
+	}
 	while (!quit) {
 		long long t_core = stats_on ? mono_ns() : 0;
 
@@ -1009,9 +1061,12 @@ int retro_main(int argc, char **argv)
 		{
 			long long t_run = mono_ns();
 
+			while (bench_replay && bench_i < bench_n && bench_tr[bench_i].frame <= frame) bench_pad = bench_tr[bench_i++].pad;
 			core_run();
 			emu_busy_ns += mono_ns() - t_run;
 			emu_frames++;
+			bench_core_ns += mono_ns() - t_run;
+			if (bench_rec && pad != bench_last) { fprintf(bench_rec, "%lu %x\n", frame, pad); bench_last = pad; }
 		}
 		if (stats_on) {
 			static long long ns_core, ns_over, period_start;
@@ -1036,6 +1091,7 @@ int retro_main(int argc, char **argv)
 			}
 		}
 		frame++;
+		if (bench_limit && frame >= bench_limit) quit = 1;
 		if (osd_value >= 0 && now_ms() >= osd_until_ms) osd_expire();
 		if (frame - last_save >= (unsigned long)(SRAM_SAVE_MS * av.timing.fps / 1000)) {
 			srm_save(0);
@@ -1049,7 +1105,9 @@ int retro_main(int argc, char **argv)
 
 			/* The sound card paces the loop (writing sound waits for room in its buffer), so being a few
 			 * microseconds past the schedule is normal. Only a real slip, more than 3 ms, means "behind". */
-			if (late_ns > 3000000LL) {
+			if (bench_nolimit) {
+				behind = 0;
+			} else if (late_ns > 3000000LL) {
 				behind = 1;			/* late: next pictures are not written to the screen until we catch up */
 				if (late_ns > 100000000LL) next = now;	/* more than 100 ms behind: give up catching up */
 			} else {
@@ -1062,6 +1120,15 @@ int retro_main(int argc, char **argv)
 	unload_game();
 	core_deinit();
 	close_screen();
+	if (bench_rec) { fprintf(bench_rec, "end %lu\n", frame); fclose(bench_rec); }
+	if (bench_rec || bench_replay || bench_nolimit || bench_limit) {
+		struct timespec cpu;
+		double wall = (mono_ns() - bench_start_ns) / 1e9;
+
+		clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu);
+		printf("BENCH frames=%lu wall=%.2f fps=%.1f core=%.2fms/frame cpu=%.2f\n", frame, wall, frame / wall,
+		       bench_core_ns / 1e6 / (frame ? frame : 1), cpu.tv_sec + cpu.tv_nsec / 1e9);
+	}
 	printf("RETRO_END frames=%lu\n", frame);
 	return 0;
 }

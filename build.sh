@@ -74,14 +74,21 @@ grep -v '^#' "$HERE/cores/cores.txt" | while IFS='|' read -r name title system f
         # while playing on the console): GCC finds each object's profile under
         # the profile folder + the object's own path.
         g=$s/src; o=$WORK/gwenesis-obj; prof=$WORK/gwenesis-pgo
+        # no floating point at run time (Turbo mode runs without the FPU: every float
+        # instruction would trap): PSG clock in 16.16, YM2612 tables made on a PC.
+        # The edits keep every function's line and block layout, so the profile still fits.
+        patch -s -d "$s" -p1 < "$HERE/cores/gwenesis/no-float.patch"
         rm -rf "$o" "$prof"; mkdir -p "$o" "$prof$o"
         tar -xzf "$HERE/cores/gwenesis/pgo.tar.gz" -C "$prof$o/"
         for n in 1030 1086; do sed -n "${n}p" "$g/vdp/gwenesis_vdp_gfx.c" | grep -q GNW_TARGET_MARIO || { echo "gwenesis changed: line $n"; exit 1; }; done
         sed '1030s/.*/#if 1/;1086s/.*/#if 1/' "$g/vdp/gwenesis_vdp_gfx.c" > "$o/gwenesis_vdp_gfx_rgb565.c"
         for c in "$g"/bus/*.c "$g"/io/*.c "$g"/savestate/*.c "$g"/sound/*.c "$g"/vdp/gwenesis_vdp_mem.c "$g"/cpus/M68K/m68kcpu.c \
-                 "$g"/cpus/Z80/Z80.c "$o/gwenesis_vdp_gfx_rgb565.c" "$HERE/cores/gwenesis/gwenesis_libretro.c"; do
+                 "$g"/cpus/Z80/Z80.c "$o/gwenesis_vdp_gfx_rgb565.c" "$HERE/cores/gwenesis/gwenesis_libretro.c" \
+                 "$HERE/cores/gwenesis/ym2612_tables.c"; do
+            # ym2612.c: init_tables() was rewritten (cold, runs once), its profile is dropped
+            mismatch=-Werror=coverage-mismatch; test "$(basename "$c")" = ym2612.c && mismatch=-Wno-error=coverage-mismatch
             "$GCC_CROSS" --sysroot="$SYSROOT" -B"$GCC/" -I"$SYSROOT/usr/include/mipsel-linux-gnu" -O3 -march=74kc -mtune=74kc -mno-dsp -mno-dspr2 -mfp32 -fPIC -ffunction-sections -fdata-sections \
-                -fprofile-use="$prof" -fprofile-correction -Werror=missing-profile -Werror=coverage-mismatch -w \
+                -fprofile-use="$prof" -fprofile-correction -Werror=missing-profile $mismatch -w \
                 -I"$HERE/common" -I"$g"/bus -I"$g"/io -I"$g"/savestate -I"$g"/sound -I"$g"/vdp -I"$g"/cpus/M68K -I"$g"/cpus/Z80 \
                 -c "$c" -o "$o/$(basename "${c%.c}").o"
         done

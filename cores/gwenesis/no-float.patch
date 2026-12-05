@@ -1,0 +1,116 @@
+diff --color -ruN a/src/sound/gwenesis_sn76489.c b/src/sound/gwenesis_sn76489.c
+--- a/src/sound/gwenesis_sn76489.c	2026-12-05 16:44:15.939871641 +0300
++++ b/src/sound/gwenesis_sn76489.c	2026-12-05 16:46:57.567459220 +0300
+@@ -69,11 +69,11 @@
+     PSG_MAX_VOLUME_MAX/16,PSG_MAX_VOLUME_2dB/16,PSG_MAX_VOLUME_4dB/16,
+     0};
+ 
+-static SN76489_Context gwenesis_SN76489;
++static SN76489_Context gwenesis_SN76489; static int psg_dclock_keep;
+ 
+ void gwenesis_SN76489_Init( int PSGClockValue, int SamplingRate,int freq_divisor)
+ {
+-    gwenesis_SN76489.dClock=(float)PSGClockValue/16/SamplingRate;
++    gwenesis_SN76489.dClock=psg_dclock_keep=(int)(((long long)PSGClockValue<<20)/SamplingRate);   /* clock/16/rate in 8.24 */
+     gwenesis_SN76489.divisor = freq_divisor;
+ 
+     gwenesis_SN76489_Reset();
+@@ -114,7 +114,7 @@
+ 
+ void gwenesis_SN76489_SetContext(uint8 *data)
+ {
+-    memcpy(&gwenesis_SN76489, data, sizeof(SN76489_Context));
++    memcpy(&gwenesis_SN76489, data, sizeof(SN76489_Context)); gwenesis_SN76489.dClock=psg_dclock_keep; gwenesis_SN76489.Clock=0;   /* old saves hold floats here */
+ }
+ 
+ void gwenesis_SN76489_GetContext(uint8 *data)
+@@ -153,8 +153,8 @@
+         buffer[j] += (gwenesis_SN76489.Channels[3]);
+ 
+         gwenesis_SN76489.Clock+=gwenesis_SN76489.dClock;
+-        gwenesis_SN76489.NumClocksForSample=(int)gwenesis_SN76489.Clock;  /* truncates */
+-        gwenesis_SN76489.Clock-=gwenesis_SN76489.NumClocksForSample;  /* remove integer part */
++        gwenesis_SN76489.NumClocksForSample=gwenesis_SN76489.Clock>>24;  /* truncates */
++        gwenesis_SN76489.Clock-=gwenesis_SN76489.NumClocksForSample<<24;  /* remove integer part */
+ 
+         /* Decrement tone channel counters */
+         for (i=0;i<=2;++i)
+@@ -171,7 +171,7 @@
+                     /* Calculate how much of the sample is + and how much is - */
+                     /* Go to floating point and include the clock fraction for extreme accuracy :D */
+                     /* Store as long int, maybe it's faster? I'm not very good at this */
+-                    gwenesis_SN76489.IntermediatePos[i]=(long)((gwenesis_SN76489.NumClocksForSample-gwenesis_SN76489.Clock+2*gwenesis_SN76489.ToneFreqVals[i])*gwenesis_SN76489.ToneFreqPos[i]/(gwenesis_SN76489.NumClocksForSample+gwenesis_SN76489.Clock)*65536);
++                    gwenesis_SN76489.IntermediatePos[i]=(long)((((long long)gwenesis_SN76489.NumClocksForSample*16777216-gwenesis_SN76489.Clock+2*16777216*(long long)gwenesis_SN76489.ToneFreqVals[i])*gwenesis_SN76489.ToneFreqPos[i]*65536)/((long long)gwenesis_SN76489.NumClocksForSample*16777216+gwenesis_SN76489.Clock));
+                     gwenesis_SN76489.ToneFreqPos[i]=-gwenesis_SN76489.ToneFreqPos[i]; /* Flip the flip-flop */
+                 } else {
+                     gwenesis_SN76489.ToneFreqPos[i]=1;   /* stuck value */
+@@ -263,6 +263,6 @@
+ 
+ void gwenesis_sn76489_load_state() {
+   SaveState* state = saveGwenesisStateOpenForRead("sn76489");
+-  saveGwenesisStateGetBuffer(state, "gwenesis_SN76489", &gwenesis_SN76489, sizeof(gwenesis_SN76489));
++  saveGwenesisStateGetBuffer(state, "gwenesis_SN76489", &gwenesis_SN76489, sizeof(gwenesis_SN76489)); gwenesis_SN76489.dClock=psg_dclock_keep; gwenesis_SN76489.Clock=0;   /* old saves hold floats here */
+ 
+ }
+diff --color -ruN a/src/sound/gwenesis_sn76489.h b/src/sound/gwenesis_sn76489.h
+--- a/src/sound/gwenesis_sn76489.h	2026-12-05 16:44:15.939917939 +0300
++++ b/src/sound/gwenesis_sn76489.h	2026-12-05 16:46:57.567486732 +0300
+@@ -32,8 +32,8 @@
+ typedef struct
+ {
+     /* Variables */
+-    float Clock;
+-    float dClock;
++    int Clock;       /* 8.24 fixed point: the clock fraction (no float: the console has no usable FPU in Turbo) */
++    int dClock;      /* 8.24 fixed point: PSG clocks per sample */
+     int NumClocksForSample;
+     int WhiteNoiseFeedback;
+     int divisor;
+diff --color -ruN a/src/sound/ym2612.c b/src/sound/ym2612.c
+--- a/src/sound/ym2612.c	2026-12-05 16:44:15.939956161 +0300
++++ b/src/sound/ym2612.c	2026-12-05 16:46:57.567509045 +0300
+@@ -1843,13 +1843,13 @@
+   //printf("YM2612 init tables\n");
+   signed int d,i,x;
+   signed int n;
+-  double o,m;
++  signed int o,m; extern const int nz_tl_m[]; extern const short nz_sin_tab[];   /* no float: tables in ym2612_tables.c */
+ 
+   /* build Linear Power Table */
+   for (x=0; x<TL_RES_LEN; x++)
+   {
+-    m = (1<<16) / pow(2,(x+1) * (ENV_STEP/4.0) / 8.0);
+-    m = floor(m);
++    m = nz_tl_m[x];
++    /* (was pow() and floor(): the table is made on a PC, cores/gwenesis/ym2612_tables.c) */
+ 
+     /* we never reach (1<<16) here due to the (x+1) */
+     /* result fits within 16 bits at maximum */
+@@ -1884,25 +1884,8 @@
+   /* build Logarithmic Sinus table */
+   for (i=0; i<SIN_LEN; i++)
+   {
+-    /* non-standard sinus */
+-    m = sin( ((i*2)+1) * M_PI / SIN_LEN ); /* checked against the real chip */
+-    /* we never reach zero here due to ((i*2)+1) */
+-
+-    if (m>0.0)
+-      o = 8*log(1.0/m)/log(2);  /* convert to 'decibels' */
+-    else
+-      o = 8*log(-1.0/m)/log(2);  /* convert to 'decibels' */
+-
+-    o = o / (ENV_STEP/4);
+-
+-    n = (int)(2.0*o);
+-    if (n&1)            /* round to nearest */
+-      n = (n>>1)+1;
+-    else
+-      n = n>>1;
+-
+-    /* 13-bits (8.5) value is formatted for above 'Power' table */
+-    sin_tab[ i ] = n*2 + (m>=0.0? 0: 1 );
++    sin_tab[ i ] = nz_sin_tab[i];
++#line 1906
+   }
+ 
+   /* build LFO PM modulation table */
